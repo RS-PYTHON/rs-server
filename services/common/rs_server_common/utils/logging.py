@@ -72,6 +72,9 @@ class CustomFormatter(logging.Formatter):
     _PURPLE = "\x1b[35m"
     _RESET = "\x1b[0m"
 
+    # Indentation of the next lines of a multi-line log
+    INDENT = "  "
+
     _FORMAT = (
         f"%(asctime)s.%(msecs)03d {{color}}%(levelname)s{_RESET} [trace_id=%(otelTraceID)s span_id=%(otelSpanID)s"
         " resource.service.name=%(otelServiceName)s trace_sampled=%(otelTraceSampled)s] (%(name)s) %(message)s"
@@ -96,4 +99,9 @@ class CustomFormatter(logging.Formatter):
 
         level_format = self._FORMATS.get(record.levelno)
         formatter = logging.Formatter(level_format, self._DATETIME)
-        return formatter.format(record)
+
+        # Indent the next lines of a multi-line log (message on several lines, stack trace, ...).
+        # The log collector (Alloy) starts a new log entry on each line that doesn't start with
+        # a whitespace, so this keeps the whole multi-line log in the same entry as its first line,
+        # that has the log level, the logger name and the OpenTelemetry trace and span IDs.
+        return formatter.format(record).replace("\n", "\n" + self.INDENT)
