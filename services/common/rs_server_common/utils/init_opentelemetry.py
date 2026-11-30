@@ -34,6 +34,7 @@ from opentelemetry.instrumentation.requests import RequestsInstrumentor
 from opentelemetry.trace.span import NonRecordingSpan, Span, SpanContext, TraceFlags
 from opentelemetry.util._decorator import _agnosticcontextmanager
 from rs_server_common.settings import env_bool
+from rs_server_common.utils.probes import PROBE_URLS_REGEX
 
 lock = Lock()
 INITIALIZED = False
@@ -204,8 +205,11 @@ def init_traces(app: fastapi.FastAPI | None, service_name: str):
     #
 
     if app:
+        # Don't trace the Kubernetes probes, plus the URLs excluded by the environment variable, if any
+        excluded_urls = ",".join(filter(None, [os.getenv("OTEL_PYTHON_FASTAPI_EXCLUDED_URLS"), PROBE_URLS_REGEX]))
         FastAPIInstrumentor.instrument_app(
             app,
+            excluded_urls=excluded_urls,
             server_request_hook=fastapi_hook,
             client_request_hook=fastapi_hook,
             client_response_hook=fastapi_hook,
