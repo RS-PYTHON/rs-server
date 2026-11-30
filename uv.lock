@@ -4721,7 +4721,7 @@ wheels = [
 
 [[package]]
 name = "stac-fastapi-pgstac"
-version = "7.3.0"
+version = "7.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asyncpg" },
@@ -4740,9 +4740,9 @@ dependencies = [
     { name = "stac-fastapi-extensions" },
     { name = "stac-fastapi-types" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/18/a1/9ff334f585c4eb1e6712f4d1394c4d8f55be98011efb6cb1980940fc9f39/stac_fastapi_pgstac-7.3.0.tar.gz", hash = "sha256:10627853782272506fc5bc66705eb8cf6fa1d969f91da88028c16fdd079fea9a", size = 40021, upload-time = "2026-11-20T04:13:13.424Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c4/62/0a8ad3d480c51d04baaccab89e82bfb57d17b189eb9af508850661a0de0f/stac_fastapi_pgstac-7.4.0.tar.gz", hash = "sha256:a0fa589257341efd644fb14b789a653ac4d743144e1f879c009645eba6bc1434", size = 43164, upload-time = "2026-11-24T07:32:33.48Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d0/60/391bab1e04e9624cd560db244479dcf202878f874d5d4bc17e70bac737a5/stac_fastapi_pgstac-7.3.0-py3-none-any.whl", hash = "sha256:96a299cf9557655c0e154052df40b5b873cb901a0af94363196e2ba86b21a4d4", size = 47927, upload-time = "2026-11-20T04:13:12.56Z" },
+    { url = "https://files.pythonhosted.org/packages/35/a3/237f5f8f20a7e047a39eeb5c8af779e903e0e8bcc4ffa459b88099f369c0/stac_fastapi_pgstac-7.4.0-py3-none-any.whl", hash = "sha256:196d8d558d924f3a1bf3c46daec87f46e80e2fb76531bb006348aa0b7f47160b", size = 51007, upload-time = "2026-11-24T07:32:34.306Z" },
 ]
 
 [[package]]
