@@ -55,7 +55,7 @@ class CatalogMiddleware(BaseHTTPMiddleware):  # pylint: disable=too-few-public-m
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         """Redirect the user catalog specific endpoint and adapt the response content."""
-        if request.scope["path"] == "/odata/v1/Products":
+        if request.scope["path"].startswith("/odata/v1/Products"):
             return await call_next(request)
 
         # NOTE: maybe we could move the UserCatalog.dispatch here but I'm not sure it's thread-safe.
