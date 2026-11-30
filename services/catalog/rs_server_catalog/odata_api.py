@@ -39,11 +39,12 @@ from rs_server_catalog.data_management.s3_manager import S3Manager
 from rs_server_catalog.data_management.user_handler import CATALOG_SEARCH
 from rs_server_catalog.middleware.catalog_middleware import UserCatalog
 from rs_server_catalog.stac_api import api
+from rs_server_catalog.utils import CATALOG_PREFIX
 from rs_server_common import settings as common_settings
 from rs_server_common.authentication import authentication
 from rs_server_common.utils.utils import stac_to_odata
 
-router = APIRouter(tags=["Catalog"])
+router = APIRouter(prefix=f"{CATALOG_PREFIX}/odata/v1", tags=["Catalog"])
 
 
 class ODataQuery(BaseModel):
@@ -151,7 +152,7 @@ def publication_filter(odata_filter: str) -> str:
 
 
 @router.get(
-    "/odata/v1/Products",
+    "/Products",
     summary="Search OData products",
     response_model=ODataProductList,
     responses={
@@ -196,7 +197,7 @@ async def search_products(
 
 
 @router.get(
-    "/odata/v1/Products({product_id})/$value",
+    "/Products({product_id})/$value",
     summary="Download an OData product",
     response_class=RedirectResponse,
     status_code=307,
