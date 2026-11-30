@@ -14,13 +14,15 @@
 
 """OData product search backed by the catalog's STAC search pipeline."""
 
+import asyncio
 import json
 import re
 from typing import Annotated, Any, Literal
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from geojson_pydantic.geometries import Geometry
 from pydantic import (
     AwareDatetime,
@@ -31,9 +33,14 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
+from rs_server_catalog.authentication_catalog import get_authorisation
+from rs_server_catalog.data_management.external_ids import external_ids_contains
+from rs_server_catalog.data_management.s3_manager import S3Manager
 from rs_server_catalog.data_management.user_handler import CATALOG_SEARCH
 from rs_server_catalog.middleware.catalog_middleware import UserCatalog
 from rs_server_catalog.stac_api import api
+from rs_server_common import settings as common_settings
+from rs_server_common.authentication import authentication
 from rs_server_common.utils.utils import stac_to_odata
 
 router = APIRouter(tags=["Catalog"])
@@ -186,3 +193,88 @@ async def search_products(
     if response.status_code != 200:
         return response
     return ODataProductList.model_validate(stac_to_odata(json.loads(response.body)))
+
+
+@router.get(
+    "/odata/v1/Products({product_id})/$value",
+    summary="Download an OData product",
+    response_class=RedirectResponse,
+    status_code=307,
+    responses={
+        307: {"description": "Redirect to the product's temporary S3 download URL"},
+        400: {"model": ODataError, "description": "Invalid product UUID"},
+        401: {"model": ODataError, "description": "Authentication or download authorization failed"},
+        404: {"model": ODataError, "description": "Product not found or no longer available"},
+        500: {"model": ODataError, "description": "Internal server error"},
+        "default": {"model": ODataError, "description": "Catalog error"},
+    },
+)
+async def download_product(
+    request: Request,
+    product_id: Annotated[str, Path(description="Product UUID in the rs-odata-prip external identifier scheme.")],
+) -> RedirectResponse:
+    """Find a readable product, authorize its download and redirect to its zipped asset."""
+    try:
+        identifier = str(UUID(product_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="The product Id must be a valid UUID.") from exc
+
+    roles = request.state.auth_roles if common_settings.CLUSTER_MODE else []
+    user_login = request.state.user_login if common_settings.CLUSTER_MODE else ""
+    readable = []
+    token = None
+    while True:
+        results = await api.client.get_search(
+            request=request,
+            filter_expr=json.dumps(external_ids_contains([{"scheme": "rs-odata-prip", "value": identifier}])),
+            filter_lang="cql2-json",
+            limit=2,
+            token=token,
+        )
+        readable.extend(
+            item
+            for item in results["features"]
+            if get_authorisation(
+                [item["collection"]],
+                roles,
+                "read",
+                item["properties"]["owner"],
+                user_login,
+                owner_prefix=True,
+            )
+        )
+        if len(readable) > 1:
+            raise HTTPException(status_code=500, detail="Multiple products have the requested UUID.")
+        next_link = next((link for link in results["links"] if link["rel"] == "next"), None)
+        if next_link is None:
+            break
+        token = parse_qs(urlsplit(next_link["href"]).query)["token"][0]
+    if not readable:
+        raise HTTPException(status_code=404, detail="Product not found.")
+    item = readable[0]
+    if item["properties"].get("unpublished"):
+        raise HTTPException(status_code=404, detail="Product no longer available.")
+    assets = [asset_id for asset_id, asset in item["assets"].items() if asset["href"].endswith(".zarr.zip")]
+    if not assets:
+        raise HTTPException(status_code=404, detail="Product has no available .zarr.zip asset.")
+    if len(assets) != 1:
+        raise HTTPException(status_code=500, detail="Product has multiple .zarr.zip assets.")
+
+    get_authorisation(
+        [item["collection"]],
+        roles,
+        "download",
+        item["properties"]["owner"],
+        user_login,
+        owner_prefix=True,
+        raise_if_unauthorized=True,
+    )
+    manager = S3Manager(authentication.get_s3_credentials(request))
+    url, status_code = await asyncio.to_thread(
+        manager.generate_presigned_url,
+        item,
+        f"/items/{item['id']}/download/{assets[0]}",
+    )
+    if status_code != 302:
+        raise HTTPException(status_code=status_code, detail=url)
+    return RedirectResponse(url=url, status_code=307)
