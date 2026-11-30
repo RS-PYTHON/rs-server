@@ -211,3 +211,20 @@ def test_instrumentation(mocker, monkeypatch):
     mocker.patch("opentelemetry.instrumentation.instrumentor.BaseInstrumentor.instrument")
 
     init_traces(app=mocker.Mock(), service_name="pytest")
+
+
+def test_instrumentation_injects_trace_context_into_logs(mocker, monkeypatch):
+    """
+    Test init_traces() asks the logging instrumentation to inject the trace context into the log records.
+    It is opt-in since opentelemetry-instrumentation-logging 0.64b0, else our log format shows None values.
+    """
+    mocker.patch("rs_server_common.utils.init_opentelemetry.INITIALIZED", False)
+    monkeypatch.setenv("TEMPO_ENDPOINT", "none")
+
+    mocker.patch("rs_server_common.utils.init_opentelemetry.auto_instrumentation")
+    mocker.patch("opentelemetry.instrumentation.instrumentor.BaseInstrumentor.instrument")
+    logging_instrumentor = mocker.patch("rs_server_common.utils.init_opentelemetry.LoggingInstrumentor")
+
+    init_traces(app=None, service_name="pytest")
+
+    logging_instrumentor.return_value.instrument.assert_called_once_with(inject_trace_context=True)
