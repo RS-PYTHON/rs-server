@@ -496,9 +496,9 @@ def build_s3_rights(user, user_info):  # pylint: disable=too-many-locals
         STRKEY_ACCESS_RIGHT_WRITE_DWN_LIST: sorted(write_set),
     }
     removed = {key: sorted(set(paths) - set(output[key])) for key, paths in before_reduction.items()}
-    logger.info(f"S3 rights of user {user} before reduction: {json.dumps(before_reduction, indent=2)}")
-    logger.info(f"S3 rights of user {user} after reduction: {json.dumps(output, indent=2)}")
-    logger.info(f"S3 rights of user {user} removed by the reduction: {json.dumps(removed, indent=2)}")
+    logger.info(f"S3 rights of user {user} before reduction: {json.dumps(before_reduction)}")
+    logger.info(f"S3 rights of user {user} after reduction: {json.dumps(output)}")
+    logger.info(f"S3 rights of user {user} removed by the reduction: {json.dumps(removed)}")
     return output
 
 
@@ -631,5 +631,5 @@ def update_s3_rights_lists(s3_rights):  # pylint: disable=too-many-locals
     final_policy = copy.deepcopy(S3_ACCESS_RIGHTS_TEMPLATE)
     final_policy["Version"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     final_policy["Statement"] = final_statements
-    logger.info(f"Final S3 access policy: {json.dumps(final_policy, indent=2)}")
+    logger.info(f"Final S3 access policy: {json.dumps(final_policy)}")
     return final_policy

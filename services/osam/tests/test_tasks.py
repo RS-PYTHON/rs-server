@@ -1250,6 +1250,8 @@ def test_build_s3_rights_logs_roles_matches_and_reduction(mocker):
     before = next(msg for msg in infos if "before reduction" in msg)
     after = next(msg for msg in infos if "after reduction" in msg)
     removed = next(msg for msg in infos if "removed by the reduction" in msg)
+    # Single-line messages, else Loki splits them into one entry per line
+    assert not any("\n" in msg for msg in (before, after, removed))
     assert json.loads(before.split(": ", 1)[1]) == {
         "read": ["bucket-paul/paul/s1-l1/", "prip-rs-playground/paul/*/", "prip-rs-playground/paul/s1-l1/"],
         "read_download": ["prip-rs-playground/paul/*/"],
