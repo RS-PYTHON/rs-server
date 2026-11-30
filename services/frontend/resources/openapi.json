@@ -6579,6 +6579,89 @@
         }
       }
     },
+    "/odata/v1/Products({product_id})/$value": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Download an OData product",
+        "description": "Find a readable product, authorize its download and redirect to its zipped asset.",
+        "operationId": "download_product_odata_v1_Products__product_id____value_get",
+        "security": [
+          {
+            "API key authentication": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Product UUID in the rs-odata-prip external identifier scheme.",
+              "title": "Product Id"
+            },
+            "description": "Product UUID in the rs-odata-prip external identifier scheme."
+          }
+        ],
+        "responses": {
+          "307": {
+            "description": "Redirect to the product's temporary S3 download URL"
+          },
+          "400": {
+            "description": "Invalid product UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication or download authorization failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Product not found or no longer available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Catalog error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/processes": {
       "get": {
         "tags": [
