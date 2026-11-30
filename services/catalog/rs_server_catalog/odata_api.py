@@ -34,9 +34,10 @@ from pydantic import (
 from rs_server_catalog.data_management.user_handler import CATALOG_SEARCH
 from rs_server_catalog.middleware.catalog_middleware import UserCatalog
 from rs_server_catalog.stac_api import api
+from rs_server_catalog.utils import CATALOG_PREFIX
 from rs_server_common.utils.utils import stac_to_odata
 
-router = APIRouter(tags=["Catalog"])
+router = APIRouter(prefix=f"{CATALOG_PREFIX}/odata/v1", tags=["Catalog"])
 
 
 class ODataQuery(BaseModel):
@@ -144,7 +145,7 @@ def publication_filter(odata_filter: str) -> str:
 
 
 @router.get(
-    "/odata/v1/Products",
+    "/Products",
     summary="Search OData products",
     response_model=ODataProductList,
     responses={

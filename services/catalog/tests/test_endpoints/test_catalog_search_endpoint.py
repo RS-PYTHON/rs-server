@@ -395,7 +395,7 @@ class TestCatalogSearchEndpointWithTemporalFilters:
         # Search with odata filter on the same dates
         odata_params = {"filter": f"PublicationDate gt {d1} and PublicationDate lt {d2}"}
 
-        response = client.get("/odata/v1/Products?", params=odata_params)
+        response = client.get("/catalog/odata/v1/Products?", params=odata_params)
         assert response.status_code == fastapi.status.HTTP_200_OK
         content = json.loads(response.content)
         assert len(content) == 4
