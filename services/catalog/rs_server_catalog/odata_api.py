@@ -17,13 +17,12 @@
 import asyncio
 import json
 import re
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import RedirectResponse, Response, StreamingResponse
-from geojson_pydantic.geometries import Geometry
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -87,35 +86,13 @@ class PublicationDateRange(BaseModel):
     end: AwareDatetime
 
 
-class ODataContentDate(BaseModel):
-    """Sensing dates in the current product representation."""
-
-    Start: AwareDatetime | None
-    End: AwareDatetime | None
-
-
-class ODataChecksum(BaseModel):
-    """Checksum metadata in the current product representation."""
-
-    Algorithm: Literal["MD5"]
-    Value: str | None
-    ChecksumDate: AwareDatetime | None
-
-
 class ODataProduct(BaseModel):
     """An asset exposed as a product by the current STAC-to-OData mapping."""
 
-    Id: str
+    model_config = ConfigDict(extra="allow")
+
     Name: str
-    ContentType: str | None
-    ContentLength: int | None = Field(ge=0)
-    OriginDate: AwareDatetime | None
-    PublicationDate: AwareDatetime | None
-    EvictionDate: AwareDatetime | None
-    ContentDate: ODataContentDate
-    Checksum: ODataChecksum
-    ProductionType: str
-    GeoFootPrint: Geometry | None
+    GeoFootPrint: dict | None = None
 
 
 class ODataProductList(RootModel[list[ODataProduct]]):
