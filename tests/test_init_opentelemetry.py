@@ -29,6 +29,7 @@ from rs_server_common.utils.init_opentelemetry import (
     trace_requests_body,
     trace_requests_headers,
 )
+from rs_server_common.utils.probes import PROBE_URLS_REGEX
 
 
 def test_trace_flags_read_environment_variables(monkeypatch):
@@ -228,3 +229,18 @@ def test_instrumentation_injects_trace_context_into_logs(mocker, monkeypatch):
     init_traces(app=None, service_name="pytest")
 
     logging_instrumentor.return_value.instrument.assert_called_once_with(inject_trace_context=True)
+
+
+def test_instrumentation_excludes_the_probes(mocker, monkeypatch):
+    """Test init_traces() excludes the probe URLs, and the URLs from the environment, from the FastAPI tracing."""
+    mocker.patch("rs_server_common.utils.init_opentelemetry.INITIALIZED", False)
+    monkeypatch.setenv("TEMPO_ENDPOINT", "none")
+    monkeypatch.setenv("OTEL_PYTHON_FASTAPI_EXCLUDED_URLS", "my/url")
+
+    mocker.patch("rs_server_common.utils.init_opentelemetry.auto_instrumentation")
+    mocker.patch("opentelemetry.instrumentation.instrumentor.BaseInstrumentor.instrument")
+    instrument_app = mocker.patch("opentelemetry.instrumentation.fastapi.FastAPIInstrumentor.instrument_app")
+
+    init_traces(app=mocker.Mock(), service_name="pytest")
+
+    assert instrument_app.call_args.kwargs["excluded_urls"] == f"my/url,{PROBE_URLS_REGEX}"
