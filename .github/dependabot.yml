@@ -25,7 +25,7 @@ updates:
       interval: "daily"
 
   # A single uv.lock file for all the services of the uv workspace (see pyproject.toml).
-  # Each dependency update creates a single pull request that updates pyproject.toml and uv.lock,
+  # Each dependency update (or group below) creates a single pull request that updates pyproject.toml and uv.lock,
   # no custom script or workflow is needed.
   - package-ecosystem: "uv"
     directory: "/"
@@ -36,3 +36,9 @@ updates:
       - dependency-name: "dask"
       - dependency-name: "dask-gateway"
       - dependency-name: "distributed"
+    groups:
+      # boto3 needs the matching botocore: they can only be updated together
+      boto:
+        patterns:
+          - "boto3"
+          - "botocore"
