@@ -6478,14 +6478,14 @@
         }
       }
     },
-    "/odata/v1/Products": {
+    "/catalog/odata/v1/Products": {
       "get": {
         "tags": [
           "Catalog"
         ],
         "summary": "Search OData products",
         "description": "Search by publication-date range and return the matching assets as OData products.",
-        "operationId": "search_products_odata_v1_Products_get",
+        "operationId": "search_products_catalog_odata_v1_Products_get",
         "security": [
           {
             "API key authentication": []
@@ -6579,14 +6579,14 @@
         }
       }
     },
-    "/odata/v1/Products({product_id})/$value": {
+    "/catalog/odata/v1/Products({product_id})/$value": {
       "get": {
         "tags": [
           "Catalog"
         ],
         "summary": "Download an OData product",
         "description": "Find a readable product, authorize its download and redirect to its zipped asset.",
-        "operationId": "download_product_odata_v1_Products__product_id____value_get",
+        "operationId": "download_product_catalog_odata_v1_Products__product_id____value_get",
         "security": [
           {
             "API key authentication": []
@@ -10407,81 +10407,6 @@
         "type": "array",
         "title": "Links"
       },
-      "ODataChecksum": {
-        "properties": {
-          "Algorithm": {
-            "type": "string",
-            "const": "MD5",
-            "title": "Algorithm"
-          },
-          "Value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Value"
-          },
-          "ChecksumDate": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Checksumdate"
-          }
-        },
-        "type": "object",
-        "required": [
-          "Algorithm",
-          "Value",
-          "ChecksumDate"
-        ],
-        "title": "ODataChecksum",
-        "description": "Checksum metadata in the current product representation."
-      },
-      "ODataContentDate": {
-        "properties": {
-          "Start": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Start"
-          },
-          "End": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "End"
-          }
-        },
-        "type": "object",
-        "required": [
-          "Start",
-          "End"
-        ],
-        "title": "ODataContentDate",
-        "description": "Sensing dates in the current product representation."
-      },
       "ODataError": {
         "properties": {
           "code": {
@@ -10503,121 +10428,15 @@
       },
       "ODataProduct": {
         "properties": {
-          "Id": {
-            "type": "string",
-            "title": "Id"
-          },
           "Name": {
             "type": "string",
             "title": "Name"
           },
-          "ContentType": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Contenttype"
-          },
-          "ContentLength": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Contentlength"
-          },
-          "OriginDate": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Origindate"
-          },
-          "PublicationDate": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Publicationdate"
-          },
-          "EvictionDate": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Evictiondate"
-          },
-          "ContentDate": {
-            "$ref": "#/components/schemas/ODataContentDate"
-          },
-          "Checksum": {
-            "$ref": "#/components/schemas/ODataChecksum"
-          },
-          "ProductionType": {
-            "type": "string",
-            "title": "Productiontype"
-          },
           "GeoFootPrint": {
             "anyOf": [
               {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/Point"
-                  },
-                  {
-                    "$ref": "#/components/schemas/MultiPoint"
-                  },
-                  {
-                    "$ref": "#/components/schemas/LineString"
-                  },
-                  {
-                    "$ref": "#/components/schemas/MultiLineString"
-                  },
-                  {
-                    "$ref": "#/components/schemas/Polygon"
-                  },
-                  {
-                    "$ref": "#/components/schemas/MultiPolygon"
-                  },
-                  {
-                    "$ref": "#/components/schemas/GeometryCollection-Output"
-                  }
-                ],
-                "discriminator": {
-                  "propertyName": "type",
-                  "mapping": {
-                    "GeometryCollection": "#/components/schemas/GeometryCollection-Output",
-                    "LineString": "#/components/schemas/LineString",
-                    "MultiLineString": "#/components/schemas/MultiLineString",
-                    "MultiPoint": "#/components/schemas/MultiPoint",
-                    "MultiPolygon": "#/components/schemas/MultiPolygon",
-                    "Point": "#/components/schemas/Point",
-                    "Polygon": "#/components/schemas/Polygon"
-                  }
-                }
+                "additionalProperties": true,
+                "type": "object"
               },
               {
                 "type": "null"
@@ -10626,19 +10445,10 @@
             "title": "Geofootprint"
           }
         },
+        "additionalProperties": true,
         "type": "object",
         "required": [
-          "Id",
-          "Name",
-          "ContentType",
-          "ContentLength",
-          "OriginDate",
-          "PublicationDate",
-          "EvictionDate",
-          "ContentDate",
-          "Checksum",
-          "ProductionType",
-          "GeoFootPrint"
+          "Name"
         ],
         "title": "ODataProduct",
         "description": "An asset exposed as a product by the current STAC-to-OData mapping."
