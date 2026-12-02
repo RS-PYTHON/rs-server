@@ -98,11 +98,13 @@ reload(settings)
 
 import datetime
 import json
+from collections.abc import Iterator
 from contextlib import ExitStack
 from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from blockbuster import BlockBuster, blockbuster_ctx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from rs_server_adgs import adgs_retriever, adgs_utils
@@ -130,6 +132,13 @@ os.environ["RSPY_PRIP_SEARCH_CONFIG"] = str(PRIP_SEARCH.absolute())
 ##################
 # INITIALISATION #
 ##################
+
+
+@pytest.fixture(autouse=True)
+def blockbuster() -> Iterator[BlockBuster]:
+    """Detect blocking calls in asyncio event loops."""
+    with blockbuster_ctx() as checker:
+        yield checker
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -31,11 +31,13 @@ reload(settings)
 
 
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import rs_server_osam
+from blockbuster import BlockBuster, blockbuster_ctx
 from fastapi.testclient import TestClient
 from rs_server_osam import main
 from rs_server_osam.utils.keycloak_handler import KeycloakHandler
@@ -87,6 +89,13 @@ NEW_OVH_USER_WHEN_CREATING = {
     "description": "## linked to keycloak user 00002",
     "roles": [],
 }
+
+
+@pytest.fixture(autouse=True)
+def blockbuster() -> Iterator[BlockBuster]:
+    """Detect blocking calls in asyncio event loops."""
+    with blockbuster_ctx() as checker:
+        yield checker
 
 
 @pytest.fixture(scope="function", autouse=True)
