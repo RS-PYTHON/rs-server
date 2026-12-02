@@ -15,6 +15,7 @@
 """The frontend application."""
 
 import json
+import logging
 import os
 from os import environ as env
 
@@ -122,6 +123,18 @@ class Frontend:
         return self.openapi_spec
 
 
+def debug_health_access_log(record: logging.LogRecord) -> bool:
+    """
+    Log the uvicorn access logs of the /health probe with the DEBUG level instead of INFO,
+    so they are hidden with the default uvicorn log level.
+    """
+    # See uvicorn.protocols.http: args = (client_addr, method, path_with_query_string, http_version, status)
+    if isinstance(record.args, tuple) and len(record.args) > 2 and record.args[2] == "/health":
+        record.levelno, record.levelname = logging.DEBUG, "DEBUG"
+        return logging.getLogger(record.name).isEnabledFor(logging.DEBUG)
+    return True
+
+
 def start_app() -> FastAPI:
     """Start the starlette app.
 
@@ -131,4 +144,7 @@ def start_app() -> FastAPI:
         the initialized application
 
     """
+    access_logger = logging.getLogger("uvicorn.access")
+    if debug_health_access_log not in access_logger.filters:
+        access_logger.addFilter(debug_health_access_log)
     return Frontend().app

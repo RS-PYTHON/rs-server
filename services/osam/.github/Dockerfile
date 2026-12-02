@@ -18,6 +18,7 @@
 #
 
 ARG PYTHON_VERSION=3.13.18
+ARG DEBUG_MODE=false
 
 # Don't use alpine, it's too different from the build stage.
 FROM ghcr.io/rs-python/python:${PYTHON_VERSION}-slim-bookworm AS builder
@@ -40,13 +41,13 @@ COPY ./*.whl ./constraints.txt /tmp/whl/
 # Install the wheel packages in the right order (dependencies first).
 # This also installs all the sub-dependencies e.g. fastapi etc ...
 # https://home.rs-python.eu/local-pypi is used for additional dependencies, see: https://github.com/RS-PYTHON/local-pypi
-RUN pip install --no-cache-dir --only-binary=:all: --no-binary=ply -c /tmp/whl/constraints.txt \
+RUN pip install --no-cache-dir --only-binary=:all: -c /tmp/whl/constraints.txt \
     --extra-index-url=https://home.rs-python.eu/local-pypi/ \
     /tmp/whl/rs_server_common-*.whl /tmp/whl/rs_server_osam-*.whl && \
     layer-cleanup.sh
 
 # Final stage. Don't use alpine, it's too different from the build stage.
-FROM ghcr.io/rs-python/python:${PYTHON_VERSION}-slim-bookworm
+FROM ghcr.io/rs-python/python:${PYTHON_VERSION}-slim-bookworm AS runtime
 
 COPY ./layer-cleanup.sh ./restore-apt.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/layer-cleanup.sh /usr/local/bin/restore-apt.sh
@@ -66,8 +67,25 @@ RUN useradd -m $USER
 USER $USER
 WORKDIR /home/$USER
 
-# The CI/CD will replace this tag in debug mode or else remove it
-# [DEBUG_MODE_COMMANDS]
+# Debug image: git clone the repository in the image and reload the service on code changes.
+# This stage is only built if DEBUG_MODE=true, see the final stage.
+FROM runtime AS debug-true
+ARG BRANCH_NAME
+USER root
+COPY ./git_debug_image.sh /usr/local/bin/
+RUN set -e; \
+    chmod u+x /usr/local/bin/git_debug_image.sh; \
+    git_debug_image.sh "$BRANCH_NAME"; \
+    rm -f /usr/local/bin/git_debug_image.sh
+WORKDIR /home/user/rs-server
+ENV UVICORN_RELOAD=true
+
+# Standard image: nothing to add
+FROM runtime AS debug-false
+
+# Final stage, selected by the DEBUG_MODE build argument. The other stage is not built.
+FROM debug-${DEBUG_MODE}
+ARG USER=user
 
 # Remove custom scripts
 USER root
@@ -76,7 +94,7 @@ USER $USER
 
 ENTRYPOINT [ \
     "python", "-m", "uvicorn", "rs_server_osam.main:app", \
-    "--host", "0.0.0.0", "--port", "8000", "[DEBUG_MODE_RELOAD]" ]
+    "--host", "0.0.0.0", "--port", "8000" ]
 
 LABEL org.opencontainers.image.source="https://github.com/RS-PYTHON/operational-services"
 LABEL dockerfile.url="https://github.com/RS-PYTHON/rs-server/blob/develop/services/osam/.github/Dockerfile"

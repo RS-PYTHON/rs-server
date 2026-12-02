@@ -18,9 +18,10 @@
 #
 
 ARG PYTHON_VERSION=3.13.18
+ARG DEBUG_MODE=false
 
 # Don't use alpine, it's too different from the build stage.
-FROM ghcr.io/rs-python/python:${PYTHON_VERSION}-slim-bookworm
+FROM ghcr.io/rs-python/python:${PYTHON_VERSION}-slim-bookworm AS runtime
 
 COPY ./layer-cleanup.sh ./restore-apt.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/layer-cleanup.sh /usr/local/bin/restore-apt.sh
@@ -57,10 +58,25 @@ RUN useradd -m $USER
 USER $USER
 WORKDIR /home/$USER
 
-# The CI/CD will replace this tag in debug mode or else remove it
-# [DEBUG_MODE_COMMANDS]
+# Debug image: git clone the repository in the image and reload the service on code changes.
+# This stage is only built if DEBUG_MODE=true, see the final stage.
+FROM runtime AS debug-true
+ARG BRANCH_NAME
+USER root
+COPY ./git_debug_image.sh /usr/local/bin/
+RUN set -e; \
+    chmod u+x /usr/local/bin/git_debug_image.sh; \
+    git_debug_image.sh "$BRANCH_NAME"; \
+    rm -f /usr/local/bin/git_debug_image.sh
+WORKDIR /home/user/rs-server
+ENV RELOAD=true
 
-# [DEBUG_MODE_RELOAD_CATALOG]
+# Standard image: nothing to add
+FROM runtime AS debug-false
+
+# Final stage, selected by the DEBUG_MODE build argument. The other stage is not built.
+FROM debug-${DEBUG_MODE}
+ARG USER=user
 
 # Remove custom scripts
 USER root
