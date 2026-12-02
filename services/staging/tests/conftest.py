@@ -23,12 +23,14 @@ import asyncio
 import os
 import os.path as osp
 import threading
+from collections.abc import Iterator
 from datetime import datetime
 from importlib import reload
 from pathlib import Path
 
 import pytest
 import yaml
+from blockbuster import BlockBuster, blockbuster_ctx
 from fastapi.testclient import TestClient
 from rs_server_common.authentication.apikey import APIKEY_HEADER
 from rs_server_common.utils.pytest.pytest_authentication_utils import (
@@ -70,6 +72,13 @@ from rs_server_staging.processors.processor_staging import Staging
 
 RESOURCES_FOLDER = Path(osp.realpath(osp.dirname(__file__))) / "resources"
 TEST_DETAIL = "Test detail"
+
+
+@pytest.fixture(autouse=True)
+def blockbuster() -> Iterator[BlockBuster]:
+    """Detect blocking calls in asyncio event loops."""
+    with blockbuster_ctx() as checker:
+        yield checker
 
 
 EXPECTED_JOBS_TEST = [

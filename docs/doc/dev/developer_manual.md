@@ -60,6 +60,9 @@ uv run pre-commit install
 uv run pytest -m unit
 ```
 
+[BlockBuster](https://github.com/cbornet/blockbuster) is enabled automatically during each test to detect supported
+blocking calls on asyncio event loops.
+
 The dependencies of each service are declared in its own `services/<service>/pyproject.toml` file, and the dev
 dependencies in the root `pyproject.toml` file. A single `uv.lock` file contains the versions of all the
 dependencies, used by the CI/CD and by the Docker images. To add or update a dependency, modify the `pyproject.toml`
