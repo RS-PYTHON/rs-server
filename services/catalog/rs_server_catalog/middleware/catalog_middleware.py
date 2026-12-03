@@ -30,17 +30,28 @@ The middleware:
 from typing import Any, cast
 
 from fastapi import HTTPException
-from rs_server_catalog.data_management.user_handler import get_user, reroute_url
+from rs_server_catalog.authentication_catalog import get_authorisation
+from rs_server_catalog.data_management.user_handler import (
+    CATALOG_COLLECTIONS,
+    get_user,
+    reroute_url,
+)
 from rs_server_catalog.middleware.request_manager import CatalogRequestManager
 from rs_server_catalog.middleware.response_manager import CatalogResponseManager
 from rs_server_catalog.stac_api import api
 from rs_server_common import settings as common_settings
 from rs_server_common.utils.logging import Logging
 from stac_fastapi.pgstac.core import CoreCrudClient
+from stac_fastapi.types.errors import NotFoundError
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
-from starlette.status import HTTP_400_BAD_REQUEST, HTTP_500_INTERNAL_SERVER_ERROR
+from starlette.status import (
+    HTTP_204_NO_CONTENT,
+    HTTP_400_BAD_REQUEST,
+    HTTP_404_NOT_FOUND,
+    HTTP_500_INTERNAL_SERVER_ERROR,
+)
 
 logger = Logging.default(__name__)
 
@@ -159,6 +170,12 @@ class UserCatalog:  # pylint: disable=too-few-public-methods
                 detail="user_login is not defined !",
             )
 
+        # Authenticated OPTIONS checks bypass transaction and response processing.
+        if request.method == "OPTIONS":
+            response = await self.manage_options_request(request)
+            if response is not None:
+                return response
+
         # ---------- Body data recovery
         # Some endpoints carry owner/collection/item identifiers only in the body
         # (for example POST collection or POST item). Fill missing values before
@@ -213,3 +230,46 @@ class UserCatalog:  # pylint: disable=too-few-public-methods
             managed_response.status_code,
         )
         return managed_response
+
+    async def manage_options_request(self, request: Request) -> Response | None:
+        """Return the methods allowed on the four public transaction resources."""
+        path = request.scope["path"]
+        if path == CATALOG_COLLECTIONS:
+            # Any authenticated user can create a collection they own.
+            return Response(status_code=HTTP_204_NO_CONTENT, headers={"Allow": "GET, POST, OPTIONS"})
+
+        owner_id = self.request_ids["owner_id"]
+        collection_ids = self.request_ids["collection_ids"]
+        item_id = self.request_ids["item_id"]
+        if len(collection_ids) != 1:
+            return None
+        collection_id = f"{owner_id}_{collection_ids[0]}"
+        collection_path = f"{CATALOG_COLLECTIONS}/{collection_id}"
+        if path not in (collection_path, f"{collection_path}/items", f"{collection_path}/items/{item_id}"):
+            return None
+
+        # Look up metadata directly: missing resources are 404, backend errors propagate.
+        try:
+            await self.client.get_collection(collection_id, request)
+            if item_id:
+                await self.client.get_item(item_id=item_id, collection_id=collection_id, request=request)
+        except NotFoundError as exc:
+            raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+        user_login = self.request_ids["user_login"]
+        auth_roles = self.request_ids["auth_roles"] or []
+        can_read = get_authorisation(collection_ids, auth_roles, "read", owner_id, user_login)
+        can_write = get_authorisation(collection_ids, auth_roles, "write", owner_id, user_login)
+        methods = ["GET"] if can_read else []
+        if can_write:
+            if path == f"{collection_path}/items":
+                methods.append("POST")
+            else:
+                # Collection PUT/DELETE remain owner-only, as in the actual transactions.
+                is_owner = common_settings.LOCAL_MODE or owner_id == user_login
+                if item_id or is_owner:
+                    methods.append("PUT")
+                methods.append("PATCH")
+                if item_id or is_owner:
+                    methods.append("DELETE")
+        return Response(status_code=HTTP_204_NO_CONTENT, headers={"Allow": ", ".join([*methods, "OPTIONS"])})
