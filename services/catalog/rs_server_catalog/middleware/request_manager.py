@@ -613,7 +613,8 @@ field is not permitted also."
                         content["properties"]["externalIds"].append(StacManager.generate_uuid_for_stac_asset())
                         # Set timestamps for the new item
                         content = timestamps_extension.set_timestamps_for_creation(content)
-                        content = timestamps_extension.set_timestamps_for_insertion(content)
+                        # It reads the storage configuration from OSAM: don't block the event loop
+                        content = await asyncio.to_thread(timestamps_extension.set_timestamps_for_insertion, content)
                         logger.debug("Set creation/insertion timestamps for item %s", content.get("id"))
                     else:  # PUT
                         published = ""
