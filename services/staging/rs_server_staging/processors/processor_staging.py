@@ -202,6 +202,7 @@ class Staging(
         self.assets_info: list[AssetInfo] = []
         self.named_assets: bool = False
         self.cluster = cluster
+        self.gateway: Gateway | None = None
         self.station_token_list = station_token_list
         self.station_token_list_lock = station_token_list_lock
         self.logger.info(
@@ -1406,6 +1407,7 @@ class Staging(
                     raise IndexError(f"Dask cluster with 'cluster_name'={cluster_name!r} was not found.")
 
                 self.cluster = gateway.connect(cluster_id)
+                self.gateway = gateway  # to close it at the end of the job
                 self.logger.info(f"Successfully connected to the {cluster_name} dask cluster")
 
             except KeyError as e:
@@ -1462,6 +1464,29 @@ class Staging(
         self.logger.debug(f"Dask Client: {client} | Cluster dashboard: {self.cluster.dashboard_link}")
 
         return client
+
+    def close_dask_connection(self, dask_client: Client) -> None:
+        """
+        Close the Dask client and, if this job connected to a Dask Gateway cluster, its cluster and gateway objects.
+
+        The gateway is closed explicitly because else it is closed by its destructor when the garbage collector
+        frees it, from any thread, even from the event loop thread where it blocks until its session is closed.
+        A cluster created at application startup (LocalCluster) is shared, so it is not closed here.
+
+        This function is blocking, call it from a worker thread.
+        """
+        dask_client.close()
+        if self.gateway is None:
+            return
+        try:
+            # Only clean up the local state, do not shut down the cluster, it is shared by the other jobs
+            self.cluster.close(shutdown=False)
+            self.gateway.close()
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            self.logger.warning("Failed to close the Dask Gateway connection for job %s: %s", self.job_id, e)
+        finally:
+            self.cluster = None
+            self.gateway = None
 
     def load_and_validate_external_auth_config(self, domain: str) -> ExternalAuthenticationConfig:
         """Load the external auth config for this domain and validates the authorization
@@ -1656,6 +1681,7 @@ class Staging(
                         )
         except RuntimeError as rte:
             self.logger.error(f"Failed to start the staging process: {rte}")
+            await asyncio.to_thread(self.close_dask_connection, dask_client)
             return await self.alog_job_execution(JobStatus.failed, 0, f"Loading station token service failed: {rte}")
 
         # Resolve every source size before submission so progress can use a byte-weighted job total.
@@ -1665,6 +1691,7 @@ class Staging(
         except RuntimeError as rte:
             self.logger.error(f"Failed to start the staging process: {rte}")
             self.unsubscribe_refresh_tokens(refresh_tokens)
+            await asyncio.to_thread(self.close_dask_connection, dask_client)
             return await self.alog_job_execution(JobStatus.failed, 0, f"Resolving source asset sizes failed: {rte}")
 
         await self.alog_job_execution(JobStatus.running, 0, "Sending tasks to the dask cluster")
@@ -1689,7 +1716,7 @@ class Staging(
 
         # cleanup by disconnecting the dask client
         self.assets_info = []
-        await asyncio.to_thread(dask_client.close)
+        await asyncio.to_thread(self.close_dask_connection, dask_client)
         self.logger.info("Finished staging workflow for job %s with status %s", self.job_id, self.status.value)
 
         return self._get_execute_result()

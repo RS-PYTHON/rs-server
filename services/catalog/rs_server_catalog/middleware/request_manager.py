@@ -626,7 +626,9 @@ field is not permitted also."
                                 status_code=HTTP_400_BAD_REQUEST,
                                 detail=f"Item {content['id']} not found.",
                             )
-                        content = timestamps_extension.set_timestamps_for_update(
+                        # It reads the storage configuration from OSAM: don't block the event loop
+                        content = await asyncio.to_thread(
+                            timestamps_extension.set_timestamps_for_update,
                             content,
                             original_published=published,
                         )

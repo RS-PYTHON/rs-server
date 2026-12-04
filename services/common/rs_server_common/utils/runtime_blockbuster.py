@@ -44,6 +44,36 @@ def allow_lazy_conf_reads(checker: Any) -> None:
         checker.functions["io.TextIOWrapper.read"].can_block_in(filename, function)
 
 
+def allow_runtime_blocking_calls(checker: Any) -> None:
+    """
+    Allow the blocking calls that cannot be fixed and are harmless in the running services.
+
+    Args:
+        checker (BlockBuster): the BlockBuster instance.
+    """
+    # Python logging writes synchronously to stdout/stderr. It is also used by the dependencies, e.g. pygeoapi.
+    checker.functions["io.BufferedWriter.write"].can_block_in("logging/__init__.py", "flush")
+
+    # stac-fastapi-pgstac instantiates a pydantic settings object, which looks for a .env file, from the
+    # catalog lifespan: connect_to_db -> PostgresSettings()
+    checker.functions["os.stat"].can_block_in("pydantic_settings/sources/utils.py", "_resolve_config_file")
+
+    # asyncpg checks synchronously if the SSL files exist when it builds the connection parameters.
+    # It is called from the catalog lifespan: connect_to_db -> asyncpg.create_pool
+    checker.functions["os.stat"].can_block_in("asyncpg/connect_utils.py", "_parse_connect_arguments")
+
+    # dask-gateway runs this in its own event loop thread when connecting to a cluster: it writes the TLS credentials
+    # to a temporary directory, builds the SSL context, then deletes the files. It makes many blocking calls
+    # (tempfile, open, write, ssl, unlink...), so allow all of them in this one short function.
+    for function in checker.functions.values():
+        function.can_block_in("dask_gateway/client.py", "get_connection_args")
+
+    # The distributed Client checks the versions in its own event loop thread. Python gets the processor name
+    # (platform.uname().processor) once per process with a subprocess: 'uname -p'.
+    for function in checker.functions.values():
+        function.can_block_in("platform.py", "from_subprocess")
+
+
 @functools.cache
 def init_blockbuster() -> None:
     """
@@ -61,5 +91,6 @@ def init_blockbuster() -> None:
 
     checker = BlockBuster()
     allow_lazy_conf_reads(checker)
+    allow_runtime_blocking_calls(checker)
     checker.activate()
-    logger.warning("BlockBuster is activated: blocking calls in the event loops will raise a BlockingError")
+    logger.warning("BlockBuster is activated: blocking calls in the event loops will be reported as errors")
