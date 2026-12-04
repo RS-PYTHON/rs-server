@@ -19,6 +19,7 @@ import os.path as osp
 from importlib import reload
 
 from rs_server_common.authentication.keycloak_util import KCUtil
+from rs_server_common.utils.pytest.pytest_blockbuster import allow_sync_test_client
 
 # We are in local mode (no cluster).
 # Do this before any other imports.
@@ -95,6 +96,7 @@ NEW_OVH_USER_WHEN_CREATING = {
 def blockbuster() -> Iterator[BlockBuster]:
     """Detect blocking calls in asyncio event loops."""
     with blockbuster_ctx() as checker:
+        allow_sync_test_client(checker)
         yield checker
 
 

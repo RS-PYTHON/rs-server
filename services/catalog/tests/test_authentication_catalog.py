@@ -16,6 +16,7 @@
 
 """Unit tests for the authentication."""
 
+import asyncio
 import getpass
 import itertools
 import json
@@ -874,7 +875,7 @@ async def test_authorization_download(
             assert response.content == b""
 
             # call the redirected url
-            product_content = requests.get(response.headers["location"], timeout=10)
+            product_content = await asyncio.to_thread(requests.get, response.headers["location"], timeout=10)
             assert product_content.status_code == HTTP_200_OK
             assert product_content.content.decode() == _init_bucket_for_auth_download["object_content"]
         else:
