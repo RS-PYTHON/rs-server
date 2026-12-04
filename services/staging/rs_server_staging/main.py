@@ -47,6 +47,7 @@ from rs_server_common.middlewares import (
 )
 from rs_server_common.utils import init_opentelemetry
 from rs_server_common.utils.logging import Logging
+from rs_server_common.utils.runtime_blockbuster import init_blockbuster
 from rs_server_common.utils.utils2 import filelock
 from rs_server_staging import Base
 from rs_server_staging.jobs_table import get_table_model as rspy_get_table_model
@@ -274,6 +275,7 @@ async def app_lifespan(fastapi_app: FastAPI):  # pylint: disable=too-many-statem
     Raises:
         KeyError: If no clusters are found during an attempt to connect via the `Gateway`.
     """
+    init_blockbuster()
     logger.info("Starting up the application...")
     # Create jobs table
     # It retries to reach the database, with pauses, until it is available: don't block the event loop

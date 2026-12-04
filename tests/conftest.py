@@ -117,6 +117,7 @@ from rs_server_common.authentication.authentication_to_external import (
 from rs_server_common.data_retrieval.eodag_provider import CustomEODataAccessGateway
 from rs_server_common.utils.logging import Logging
 from rs_server_common.utils.pytest.pytest_blockbuster import allow_sync_test_client
+from rs_server_common.utils.runtime_blockbuster import allow_lazy_conf_reads
 from rs_server_common.utils.utils import map_stac_platform
 from rs_server_prip import prip_retriever, prip_utils
 
@@ -141,16 +142,7 @@ def blockbuster() -> Iterator[BlockBuster]:
     with blockbuster_ctx() as checker:
         allow_sync_test_client(checker)
         # The configuration files are lazily read once then cached, but the caches are cleared after each test
-        for filename, function in (
-            ("rs_server_adgs/adgs_utils.py", "read_conf"),
-            ("rs_server_cadip/cadip_utils.py", "read_conf"),
-            ("rs_server_prip/prip_utils.py", "read_conf"),
-            ("rs_server_common/stac_api_common.py", "get_adgs_queryables"),
-            ("rs_server_common/stac_api_common.py", "get_cadip_queryables"),
-            ("rs_server_common/stac_api_common.py", "get_prip_queryables"),
-            ("rs_server_common/utils/utils.py", "map_stac_platform"),
-        ):
-            checker.functions["io.TextIOWrapper.read"].can_block_in(filename, function)
+        allow_lazy_conf_reads(checker)
         yield checker
 
 

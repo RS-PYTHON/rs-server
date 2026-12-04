@@ -80,6 +80,12 @@ RUN set -e; \
     chmod u+x /usr/local/bin/git_debug_image.sh; \
     git_debug_image.sh "$BRANCH_NAME"; \
     rm -f /usr/local/bin/git_debug_image.sh
+
+# Detect blocking calls in the asyncio event loops, if RSPY_LOCAL_MODE is also true.
+# Keep the version range aligned with the dev dependencies in pyproject.toml.
+RUN pip install --no-cache-dir "blockbuster>=1.5.29,<1.6"
+ENV INSTALLED_BLOCKBUSTER=true
+
 WORKDIR /home/user/rs-server
 ENV UVICORN_RELOAD=true
 
