@@ -133,7 +133,7 @@ async def test_manage_delete_request_s3_cleanup_retries_exhausted(mocker):
     # Fail both attempts to cover the retry warning and final HTTP 500 response.
     cleanup_error = RuntimeError("cleanup failed")
     delete_s3_files = mocker.AsyncMock(side_effect=cleanup_error)
-    manager.s3_manager = mocker.Mock(return_value=mocker.Mock(delete_s3_files=delete_s3_files))
+    manager.s3_manager = mocker.AsyncMock(return_value=mocker.Mock(delete_s3_files=delete_s3_files))
     mocker.patch.object(rm, "CATALOG_DELETE_MAX_RETRIES", 1)
     mocker.patch.object(rm.common_settings, "CLUSTER_MODE", False)
     mock_logger = mocker.patch.object(rm, "logger")

@@ -16,6 +16,7 @@
 
 # pylint: disable=unused-argument
 
+import asyncio
 import copy
 import json
 import time
@@ -25,6 +26,7 @@ from uuid import UUID
 
 import fastapi
 import pytest
+from rs_server_catalog.data_management import timestamps_extension
 
 DATE_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
@@ -154,6 +156,40 @@ class TestCatalogPublishFeature:
             == original_uuid
         )
         assert patched_item["properties"]["width"] == 3500
+        assert (
+            client.delete("/catalog/collections/fixture_owner:fixture_collection").status_code
+            == fastapi.status.HTTP_200_OK
+        )
+
+    def test_update_item_timestamps_not_in_event_loop(
+        self,
+        init_buckets,
+        client,
+        a_minimal_collection,
+        a_correct_feature,
+    ):
+        """The PUT reads the storage configuration from OSAM (blocking http call): it must not run in the event loop."""
+        feature = copy.deepcopy(a_correct_feature)
+        feature["collection"] = "fixture_collection"
+        items_url = "/catalog/collections/fixture_owner:fixture_collection/items"
+        assert client.post(items_url, json=feature).status_code == fastapi.status.HTTP_201_CREATED
+
+        running_loops = []
+        original = timestamps_extension.set_timestamps_for_update
+
+        def spy(*args, **kwargs):
+            try:
+                asyncio.get_running_loop()
+                running_loops.append(True)
+            except RuntimeError:
+                running_loops.append(False)
+            return original(*args, **kwargs)
+
+        feature.pop("collection")
+        with patch.object(timestamps_extension, "set_timestamps_for_update", spy):
+            response = client.put(f"{items_url}/{feature['id']}", json=feature)
+        assert response.status_code == fastapi.status.HTTP_200_OK
+        assert running_loops == [False]
         assert (
             client.delete("/catalog/collections/fixture_owner:fixture_collection").status_code
             == fastapi.status.HTTP_200_OK

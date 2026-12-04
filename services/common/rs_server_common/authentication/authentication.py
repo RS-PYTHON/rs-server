@@ -16,6 +16,7 @@
 Authentication functions implementation.
 """
 
+import asyncio
 import os
 from contextlib import suppress
 from typing import Annotated, Literal
@@ -104,7 +105,8 @@ async def authenticate(
 
             # The result contains the auth roles we need, but still get them from keycloak
             # so we are sure to have the same behaviour than with the apikey and oauth2
-            kc_info = oauth2.KCUTIL.get_user_info(userinfo.get("sub"))
+            # This makes synchronous HTTP requests to keycloak: don't block the event loop
+            kc_info = await asyncio.to_thread(oauth2.KCUTIL.get_user_info, userinfo.get("sub"))
 
             user_login = userinfo.get("preferred_username")
             if not kc_info.is_enabled:

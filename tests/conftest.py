@@ -98,11 +98,13 @@ reload(settings)
 
 import datetime
 import json
+from collections.abc import Iterator
 from contextlib import ExitStack
 from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from blockbuster import BlockBuster, blockbuster_ctx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from rs_server_adgs import adgs_retriever, adgs_utils
@@ -114,6 +116,8 @@ from rs_server_common.authentication.authentication_to_external import (
 )
 from rs_server_common.data_retrieval.eodag_provider import CustomEODataAccessGateway
 from rs_server_common.utils.logging import Logging
+from rs_server_common.utils.pytest.pytest_blockbuster import allow_sync_test_client
+from rs_server_common.utils.runtime_blockbuster import allow_lazy_conf_reads
 from rs_server_common.utils.utils import map_stac_platform
 from rs_server_prip import prip_retriever, prip_utils
 
@@ -130,6 +134,16 @@ os.environ["RSPY_PRIP_SEARCH_CONFIG"] = str(PRIP_SEARCH.absolute())
 ##################
 # INITIALISATION #
 ##################
+
+
+@pytest.fixture(autouse=True)
+def blockbuster() -> Iterator[BlockBuster]:
+    """Detect blocking calls in asyncio event loops."""
+    with blockbuster_ctx() as checker:
+        allow_sync_test_client(checker)
+        # The configuration files are lazily read once then cached, but the caches are cleared after each test
+        allow_lazy_conf_reads(checker)
+        yield checker
 
 
 @pytest.fixture(scope="session", autouse=True)

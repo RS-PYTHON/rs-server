@@ -25,6 +25,7 @@ from rs_server_common.s3_storage_handler.s3_storage_handler import S3StorageHand
 from rs_server_common.utils.pytest.pytest_authentication_utils import (
     init_app_cluster_mode,
 )
+from rs_server_common.utils.pytest.pytest_blockbuster import allow_sync_test_client
 from rs_server_common.utils.utils2 import S3Credentials
 from starlette import status
 
@@ -44,6 +45,7 @@ from collections.abc import Iterator
 from importlib import reload
 
 import pytest
+from blockbuster import BlockBuster, blockbuster_ctx
 from dotenv import load_dotenv
 from fastapi.testclient import TestClient
 from rs_server_catalog.data_management.s3_manager import S3Manager
@@ -93,6 +95,14 @@ subprocess.run(
     check=False,
     shell=False,
 )  # nosec ignore security issue
+
+
+@pytest.fixture(autouse=True)
+def blockbuster() -> Iterator[BlockBuster]:
+    """Detect blocking calls in asyncio event loops."""
+    with blockbuster_ctx() as checker:
+        allow_sync_test_client(checker)
+        yield checker
 
 
 @pytest.fixture(scope="session", name="docker_compose_file")
