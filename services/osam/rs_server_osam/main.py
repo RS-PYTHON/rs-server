@@ -50,6 +50,7 @@ from rs_server_common.middlewares import (
 )
 from rs_server_common.utils import init_opentelemetry
 from rs_server_common.utils.logging import Logging
+from rs_server_common.utils.runtime_blockbuster import init_blockbuster
 from rs_server_osam.tasks import (
     apply_user_access_policy,
     build_s3_rights,
@@ -132,6 +133,7 @@ logger.setLevel(logging.DEBUG)
 @asynccontextmanager
 async def app_lifespan(fastapi_app: FastAPI):
     """Lifespann app to be implemented with start up / stop logic"""
+    init_blockbuster()
 
     logger.info("Starting up the application...")
     fastapi_app.state.shutdown_event = threading.Event()
