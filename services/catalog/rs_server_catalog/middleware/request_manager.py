@@ -14,6 +14,7 @@
 
 """Module to process the Requests sent by users to the Catalog before routing them to stac-fastapi."""
 
+import asyncio
 import copy
 import getpass
 import json
@@ -179,12 +180,16 @@ class CatalogRequestManager:
         self.s3_files_to_be_deleted: list = []
 
     @lru_cache
-    def s3_manager(self, request: Request):
+    def _s3_manager(self, request: Request):
         """
         Creates a cached instance of S3Manager for this class instance (self).
         Use S3 object storage credentials of the logged user.
         """
         return S3Manager(authentication.get_s3_credentials(request))
+
+    async def s3_manager(self, request: Request):
+        """Return the cached S3Manager, created in a thread because it may call OSAM to get the S3 credentials."""
+        return await asyncio.to_thread(self._s3_manager, request)
 
     def _override_request_body(self, request: Request, content: Any) -> Request:
         """
@@ -508,7 +513,8 @@ field is not permitted also."
 
                 # try to get the item if it is already part from the collection
                 item = await self._get_item_from_collection(request)
-                content = self.s3_manager(request).update_stac_item_publication(
+                content = await asyncio.to_thread(
+                    (await self.s3_manager(request)).update_stac_item_publication,
                     content,
                     request,
                     self.request_ids,
@@ -524,7 +530,10 @@ field is not permitted also."
                 # Keep ESA behavior (accept null geometry+bbox) while ensuring pgstac persistence compatibility.
                 content = enforce_pgstac_defaults_for_null_geometry(content)
 
-                if not self.s3_manager(request).check_if_item_can_be_published(content):
+                if not await asyncio.to_thread(
+                    (await self.s3_manager(request)).check_if_item_can_be_published,
+                    content,
+                ):
                     logger.debug("The item cannot be published because some of its assets are not yet available in S3")
                     raise HTTPException(
                         status_code=HTTP_400_BAD_REQUEST,
@@ -532,7 +541,7 @@ field is not permitted also."
                     )
                 logger.debug("All assets of the item are available in S3, the item can be published or updated")
                 logger.info("All assets are available for catalog item %s", content.get("id"))
-                content = self.s3_manager(request).update_assets_checksums(content)
+                content = await asyncio.to_thread((await self.s3_manager(request)).update_assets_checksums, content)
                 if content:
                     if request.method == "POST":
                         # Add UUID to the item's properties
@@ -663,7 +672,7 @@ collection owned by the '{self.request_ids['owner_id']}' user",
                     attempt,
                     max_attempts,
                 )
-                await self.s3_manager(request).delete_s3_files(self.s3_files_to_be_deleted)
+                await (await self.s3_manager(request)).delete_s3_files(self.s3_files_to_be_deleted)
                 break
             except RuntimeError as exc:
                 if attempt >= max_attempts:
@@ -921,7 +930,11 @@ collection owned by the '{self.request_ids['owner_id']}' user",
 
             if is_item and isinstance(content.get("assets"), dict):
                 # Validate and enrich only assets explicitly present in this PATCH.
-                content["assets"] = self.s3_manager(request).update_patch_assets(item, content["assets"])
+                content["assets"] = await asyncio.to_thread(
+                    (await self.s3_manager(request)).update_patch_assets,
+                    item,
+                    content["assets"],
+                )
 
             # Keep the existing UUID when externalIds are patched.
             if is_item and "properties" in content and "externalIds" in content["properties"]:

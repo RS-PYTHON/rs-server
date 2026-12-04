@@ -36,6 +36,7 @@ from rs_server_common.authentication.apikey import APIKEY_HEADER
 from rs_server_common.utils.pytest.pytest_authentication_utils import (
     init_app_cluster_mode,
 )
+from rs_server_common.utils.pytest.pytest_blockbuster import allow_sync_test_client
 from starlette.datastructures import State
 
 TEST_STORAGE_CONFIG_DATA = [
@@ -78,6 +79,7 @@ TEST_DETAIL = "Test detail"
 def blockbuster() -> Iterator[BlockBuster]:
     """Detect blocking calls in asyncio event loops."""
     with blockbuster_ctx() as checker:
+        allow_sync_test_client(checker)
         yield checker
 
 
@@ -158,6 +160,8 @@ def client_(mocker):
     """init fastapi client app."""
     # Test the FastAPI application, opens the database session
     mocker.patch("rs_server_staging.main.init_db", return_value=None)
+    # A real dask LocalCluster does blocking calls in its own event loop thread
+    mocker.patch("rs_server_staging.main.LocalCluster")
     mocker.patch("rs_server_staging.main.postgresql_manager.PostgreSQLManager", return_value=mocker.Mock())
     with TestClient(app) as client:
 

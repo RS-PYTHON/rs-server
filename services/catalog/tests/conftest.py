@@ -25,6 +25,7 @@ from rs_server_common.s3_storage_handler.s3_storage_handler import S3StorageHand
 from rs_server_common.utils.pytest.pytest_authentication_utils import (
     init_app_cluster_mode,
 )
+from rs_server_common.utils.pytest.pytest_blockbuster import allow_sync_test_client
 from rs_server_common.utils.utils2 import S3Credentials
 from starlette import status
 
@@ -100,6 +101,7 @@ subprocess.run(
 def blockbuster() -> Iterator[BlockBuster]:
     """Detect blocking calls in asyncio event loops."""
     with blockbuster_ctx() as checker:
+        allow_sync_test_client(checker)
         yield checker
 
 

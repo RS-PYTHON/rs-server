@@ -14,10 +14,10 @@
 
 """Unit tests for EodagProvider."""
 
-import asyncio
 import json
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +55,7 @@ def mock_cadip_download(product_id: str, with_content: dict | None = None):
 class TestAEodagProvider:
     """Class used to test the functionality of the EodagProvider class."""
 
-    async def test_is_a_provider(self, mocker, cadip_config):
+    def test_is_a_provider(self, mocker, cadip_config):
         """
         Verifies that EodagProvider is an instance of the Provider class.
 
@@ -65,7 +65,7 @@ class TestAEodagProvider:
         provider = EodagProvider(mocker.Mock(), cadip_config.file, cadip_config.provider)
         assert isinstance(provider, Provider)
 
-    async def test_is_initialised_with_the_given_config(self, mocker, cadip_config):
+    def test_is_initialised_with_the_given_config(self, mocker, cadip_config):
         """
         Verifies that EodagProvider is initialized with the given configuration.
 
@@ -90,7 +90,7 @@ class TestAEodagProvider:
         provider.client.__del__()  # pylint: disable=unnecessary-dunder-call
         assert not os.path.isdir(provider.client.eodag_cfg_dir.name)
 
-    async def test_cant_be_initialized_with_a_wrong_configuration(self, mocker, not_found_config):
+    def test_cant_be_initialized_with_a_wrong_configuration(self, mocker, not_found_config):
         """
         Verifies that EodagProvider raises CreateProviderFailed exception with a wrong configuration.
 
@@ -141,7 +141,7 @@ class TestAEodagProviderDownload:
         assert False
 
     @responses.activate
-    async def test_download_the_file_on_the_remote_data_source_using_its_config(self, mocker, cadip_config, tmp_path):
+    def test_download_the_file_on_the_remote_data_source_using_its_config(self, mocker, cadip_config, tmp_path):
         """
         Tests the download of a file on the remote data source using its configuration.
 
@@ -175,7 +175,7 @@ class TestAEodagProviderDownload:
         assert False
 
     @responses.activate
-    async def test_write_the_downloaded_file_at_the_given_location(self, mocker, cadip_config, tmp_path):
+    def test_write_the_downloaded_file_at_the_given_location(self, mocker, cadip_config, tmp_path):
         """
         Tests writing the downloaded file at the given location.
 
@@ -203,7 +203,7 @@ class TestAEodagProviderDownload:
         assert actual_content == content
 
     @responses.activate
-    async def test_parallel_download_at_the_given_location(self, mocker, cadip_config):
+    def test_parallel_download_at_the_given_location(self, mocker, cadip_config):
         """
         Tests writing the downloaded file at the given location.
 
@@ -212,7 +212,7 @@ class TestAEodagProviderDownload:
 
         """
 
-        async def dwn_thread(cc, idx, result):
+        def dwn_thread(cc, idx, result):
             product_id = f"file_{idx}.tmp"
 
             content = {
@@ -237,9 +237,10 @@ class TestAEodagProviderDownload:
 
         nb_of_threads = 10
         results: Any = [None] * nb_of_threads
-        async with asyncio.TaskGroup() as tg:
-            for idx in range(nb_of_threads):
-                tg.create_task(dwn_thread(cadip_config, idx, results))
+        with ThreadPoolExecutor(max_workers=nb_of_threads) as executor:
+            futures = [executor.submit(dwn_thread, cadip_config, idx, results) for idx in range(nb_of_threads)]
+            for future in futures:
+                future.result()  # raise the exception of the thread, if any
         # we should use a single eodag client cached instance
         assert len(set(results)) == 1
         client = results.pop()
