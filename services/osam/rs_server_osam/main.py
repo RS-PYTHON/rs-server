@@ -311,14 +311,16 @@ async def update_obs_user_rights(request: Request, user: str):
     auth_validation(request)
 
     logger.info(f"Endpoint for applying the user access policy of user {user}")
-    current_rights = __get_user_rights(user)
+    # It may fetch all the keycloak users and wait for a thread lock: don't block the event loop
+    current_rights = await asyncio.to_thread(__get_user_rights, user)
     if not current_rights:
         raise HTTPException(
             HTTP_404_NOT_FOUND,
             f"User '{user}' does not exist in keycloak. Try to call '/storage/accounts/update' first.",
         )
     status_code = HTTP_200_OK
-    result, msg = apply_user_access_policy(user, json.dumps(current_rights))
+    # It sends blocking http requests to OVH
+    result, msg = await asyncio.to_thread(apply_user_access_policy, user, json.dumps(current_rights))
     if not result:
         status_code = HTTP_400_BAD_REQUEST
     return JSONResponse(status_code=status_code, content=msg)
@@ -352,7 +354,8 @@ async def get_obs_user_rights(request: Request, user: str):
     auth_validation(request)
 
     logger.debug("Endpoint for getting the user rights")
-    output = __get_user_rights(user)
+    # It may fetch all the keycloak users and wait for a thread lock: don't block the event loop
+    output = await asyncio.to_thread(__get_user_rights, user)
     if not output:
         raise HTTPException(
             HTTP_404_NOT_FOUND,
@@ -388,7 +391,8 @@ async def get_your_s3_credentials(request: Request) -> dict:
             detail="Authorization information is missing",
         ) from exc
     logger.info(f"Getting ovh s3 credentials for keycloak user {user_login}")
-    return get_user_s3_credentials(user_login)
+    # It sends blocking http requests to keycloak and OVH
+    return await asyncio.to_thread(get_user_s3_credentials, user_login)
 
 
 # No authentication for this endpoint, and hide it from the swagger.
