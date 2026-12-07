@@ -15,23 +15,21 @@
 """OData product search backed by the catalog's STAC search pipeline."""
 
 import json
-import re
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import (
-    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
     RootModel,
-    ValidationError,
     model_validator,
 )
 from rs_server_catalog.data_management.user_handler import CATALOG_SEARCH
 from rs_server_catalog.middleware.catalog_middleware import UserCatalog
+from rs_server_catalog.odata_filter import ODataFilterError, odata_filter_to_cql2
 from rs_server_catalog.stac_api import api
 from rs_server_catalog.utils import CATALOG_PREFIX
 from rs_server_common.utils.utils import stac_to_odata
@@ -49,8 +47,9 @@ class ODataQuery(BaseModel):
         alias="$filter",
         min_length=1,
         description=(
-            "OData filter expression. Currently supports PublicationDate gt <start> and "
-            "PublicationDate lt <end>, with inclusive bounds and timezone-aware ISO 8601 dates."
+            "OData filter expression. Supports and/or/not, eq/ne/gt/ge/lt/le/in, "
+            "contains/startswith/endswith on PublicationDate, OriginDate, EvictionDate, "
+            "ContentDate/Start, ContentDate/End, Name and Id."
         ),
         examples=["PublicationDate gt 2026-01-01T00:00:00Z and PublicationDate lt 2026-02-01T00:00:00Z"],
     )
@@ -70,13 +69,6 @@ class ODataQuery(BaseModel):
                 raise ValueError(f"Conflicting values for {alias} and {name}.")
             values[alias] = values.pop(name)
         return values
-
-
-class PublicationDateRange(BaseModel):
-    """Timezone-aware publication-date bounds extracted from an OData filter."""
-
-    start: AwareDatetime
-    end: AwareDatetime
 
 
 class ODataProduct(BaseModel):
@@ -99,28 +91,6 @@ class ODataError(BaseModel):
     description: str
 
 
-def publication_filter(odata_filter: str) -> str:
-    """Translate the legacy, inclusive publication-date range into CQL2."""
-    match = re.fullmatch(
-        r"\s*PublicationDate\s+(?:gt|ge)\s+(\S+)\s+and\s+PublicationDate\s+(?:lt|le)\s+(\S+)\s*",
-        odata_filter,
-    )
-    if not match:
-        raise HTTPException(
-            status_code=400,
-            detail="Expected filter: PublicationDate gt <start> and PublicationDate lt <end>.",
-        )
-    try:
-        dates = PublicationDateRange.model_validate({"start": match[1], "end": match[2]})
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail="PublicationDate bounds must be ISO 8601 datetimes with timezones.",
-        ) from exc
-
-    return f"published >= '{dates.start.isoformat()}' AND published <= '{dates.end.isoformat()}'"
-
-
 @router.get(
     "/Products",
     summary="Search OData products",
@@ -140,7 +110,11 @@ async def search_products(
     """Search by publication-date range and return the matching assets as OData products."""
     if options.filter is None:
         raise HTTPException(status_code=400, detail="The $filter (or filter) query parameter is required.")
-    stac_params = {"filter-lang": "cql2-text", "filter": publication_filter(options.filter)}
+    try:
+        cql2_filter = odata_filter_to_cql2(options.filter)
+    except ODataFilterError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid $filter: {exc}") from exc
+    stac_params = {"filter-lang": "cql2-json", "filter": json.dumps(cql2_filter)}
 
     # Use an independent STAC request context, retaining the authenticated state
     # without changing the public request or making another HTTP request.
