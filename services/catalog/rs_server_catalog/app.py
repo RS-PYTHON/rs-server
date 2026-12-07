@@ -93,6 +93,8 @@ for middleware in app.user_middleware:
         middleware.kwargs["expose_headers"] = list(
             dict.fromkeys([*middleware.kwargs.get("expose_headers", []), "Allow"]),
         )
+        # Temporary override for cluster testing.
+        middleware.kwargs["allow_methods"] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 # Add middlewares. When sending a request, the middleware order must be:
 # Health -> CORS -> HandleExceptions -> Session -> Authentication -> [any other middlewares ...] -> Catalog

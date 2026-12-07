@@ -171,9 +171,9 @@ class TestCatalogPublishFeature:
 
         response = client.post("/catalog/collections/fixture_owner:fixture_collection/items", json=feature)
 
-        assert response.status_code == fastapi.status.HTTP_403_FORBIDDEN
+        assert response.status_code == fastapi.status.HTTP_400_BAD_REQUEST
         assert response.json() == {
-            "code": "Forbidden",
+            "code": "BadRequest",
             "description": "Cannot create or update item: 'product:type' must be a non-empty string in 'properties'.",
         }
         response = client.get(f"/catalog/collections/fixture_owner:fixture_collection/items/{feature['id']}")
@@ -203,9 +203,9 @@ class TestCatalogPublishFeature:
 
         response = client.put(item_url, json=feature)
 
-        assert response.status_code == fastapi.status.HTTP_403_FORBIDDEN
+        assert response.status_code == fastapi.status.HTTP_400_BAD_REQUEST
         assert response.json() == {
-            "code": "Forbidden",
+            "code": "BadRequest",
             "description": "Cannot create or update item: 'product:type' must be a non-empty string in 'properties'.",
         }
         response = client.get(item_url)
