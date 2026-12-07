@@ -82,8 +82,11 @@ RUN set -e; \
     rm -f /usr/local/bin/git_debug_image.sh
 
 # Detect blocking calls in the asyncio event loops, if RSPY_LOCAL_MODE is also true.
-# Keep the version range aligned with the dev dependencies in pyproject.toml.
-RUN pip install --no-cache-dir "blockbuster>=1.5.29,<1.6"
+# The versions and hashes of blockbuster (and its dependency forbiddenfruit) are exported from uv.lock by the CI
+# (debug dependency group). Only wheels are installed so that no setup script is executed.
+COPY ./requirements-debug.txt /tmp/requirements-debug.txt
+RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/requirements-debug.txt && \
+    rm -f /tmp/requirements-debug.txt
 ENV INSTALLED_BLOCKBUSTER=true
 
 WORKDIR /home/user/rs-server

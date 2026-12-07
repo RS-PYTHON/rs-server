@@ -4174,6 +4174,9 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+debug = [
+    { name = "blockbuster" },
+]
 dev = [
     { name = "bandit" },
     { name = "black" },
@@ -4219,6 +4222,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+debug = [{ name = "blockbuster", specifier = ">=1.5.29,<1.6" }]
 dev = [
     { name = "bandit", specifier = ">=1.9.4,<2" },
     { name = "black", specifier = ">=26.3.1" },
