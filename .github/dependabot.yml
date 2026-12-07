@@ -42,3 +42,8 @@ updates:
         patterns:
           - "boto3"
           - "botocore"
+      # The OpenTelemetry packages are released together, with matching versions (e.g. opentelemetry-exporter-otlp
+      # 1.45.3 and opentelemetry-distro 0.66b3): update them in a single pull request
+      opentelemetry:
+        patterns:
+          - "opentelemetry-*"
