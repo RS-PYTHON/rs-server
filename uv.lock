@@ -1099,7 +1099,7 @@ wheels = [
 
 [[package]]
 name = "eodag"
-version = "4.11.0"
+version = "4.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-types" },
@@ -1129,9 +1129,9 @@ dependencies = [
     { name = "urllib3" },
     { name = "zipstream-ng" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/27/37/5b3886767bc54219e2bcfe7447f25a52c74caecf1459d9fa8f074630d288/eodag-4.11.0.tar.gz", hash = "sha256:a1679d51762ba90f352a3e574e911ffcd4a79209f5cd4108fe9596c62b123336", size = 11161274, upload-time = "2026-11-16T17:16:21.104Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/24/37/4ac2a33acb45ab5e4ee653f693b6dc958f3f88eb33641a4d7a2651e74029/eodag-4.12.0.tar.gz", hash = "sha256:eb00da32c46febe1ea49ad1d531b1896f811d65989c26e67f82eeeb4c715df27", size = 11184930, upload-time = "2026-11-30T08:57:12.713Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/08/04f63a166f95be0a925be3a2919c54846aa657a489fe349ed6067e278ca5/eodag-4.11.0-py3-none-any.whl", hash = "sha256:f12383d47aaa170833e470e8e9d9a817b7b39883ea9e7a09393139e3067c6c8d", size = 2035956, upload-time = "2026-11-16T17:16:19.053Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/8d/01f41515c4952a2ca6bc64384cc431b938534cf8d25d748490c2cf34bb10/eodag-4.12.0-py3-none-any.whl", hash = "sha256:ed790650836cc122f046b41e44a883789e33266aef23f45edf87be717b73cbac", size = 1999369, upload-time = "2026-11-30T08:57:11.093Z" },
 ]
 
 [[package]]
