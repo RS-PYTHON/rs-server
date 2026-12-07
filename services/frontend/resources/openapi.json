@@ -6506,13 +6506,13 @@
                   "type": "null"
                 }
               ],
-              "description": "OData filter expression. Currently supports PublicationDate gt <start> and PublicationDate lt <end>, with inclusive bounds and timezone-aware ISO 8601 dates.",
+              "description": "OData filter expression. Supports and/or/not, eq/ne/gt/ge/lt/le/in, contains/startswith/endswith on PublicationDate, OriginDate, EvictionDate, ContentDate/Start, ContentDate/End, Name and Id.",
               "examples": [
                 "PublicationDate gt 2026-01-01T00:00:00Z and PublicationDate lt 2026-02-01T00:00:00Z"
               ],
               "title": "$Filter"
             },
-            "description": "OData filter expression. Currently supports PublicationDate gt <start> and PublicationDate lt <end>, with inclusive bounds and timezone-aware ISO 8601 dates."
+            "description": "OData filter expression. Supports and/or/not, eq/ne/gt/ge/lt/le/in, contains/startswith/endswith on PublicationDate, OriginDate, EvictionDate, ContentDate/Start, ContentDate/End, Name and Id."
           }
         ],
         "responses": {
