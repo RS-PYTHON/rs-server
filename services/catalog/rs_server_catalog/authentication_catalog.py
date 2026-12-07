@@ -33,6 +33,7 @@ def get_authorisation(
     user_login: str,
     owner_prefix: bool = False,
     raise_if_unauthorized: bool = False,
+    log: bool = True,
 ) -> bool:
     """
     Check if the user is authorized to access collections.
@@ -49,30 +50,35 @@ def get_authorisation(
         user_login (str): The owner of the apikey or oauth2 cookie linked to the request.
         owner_prefix (bool): True if the collection IDs are prefixed by their collection <owner>_
         raise_if_unauthorized (bool): If True, raise an HTTPException if the user is unauthorized
+        log (bool): If False, don't log the authorization decision. Used when checking the collections
+            one by one, so the caller logs a single summary instead of one log per collection.
 
     Returns:
         bool: True if the user is authorized, else False
     """
     # No authorization needed in local mode
     if settings.LOCAL_MODE:
-        logger.debug(
-            "Catalog authorization bypassed in local mode for user=%s owner=%s collections=%s action=%s",
-            user_login,
-            requested_owner_id,
-            requested_col_ids,
-            requested_action,
-        )
+        if log:
+            logger.debug(
+                "Catalog authorization bypassed in local mode for user=%s owner=%s collections=%s action=%s",
+                user_login,
+                requested_owner_id,
+                requested_col_ids,
+                requested_action,
+            )
         return True
 
     # The UAC/Keycloak user (who is also the owner of the api key and oauth2 cookie)
     # always has all the rights on all the collections he owns.
     if user_login == requested_owner_id:
-        logger.info(
-            "Catalog authorization granted because user owns requested collections; user=%s collections=%s action=%s",
-            user_login,
-            requested_col_ids,
-            requested_action,
-        )
+        if log:
+            logger.info(
+                "Catalog authorization granted because user owns requested collections; "
+                "user=%s collections=%s action=%s",
+                user_login,
+                requested_col_ids,
+                requested_action,
+            )
         return True
 
     # Parse only catalog roles. Other roles may exist in the token and are
@@ -87,14 +93,15 @@ def get_authorisation(
     for role in auth_roles:
         if match := re.match(auth_role_pattern, role):
             parsed_auth_roles.append(match.groupdict())
-    logger.debug(
-        "Checking catalog authorization; user=%s owner=%s collections=%s action=%s parsed_roles=%s",
-        user_login,
-        requested_owner_id,
-        requested_col_ids,
-        requested_action,
-        parsed_auth_roles,
-    )
+    if log:
+        logger.debug(
+            "Checking catalog authorization; user=%s owner=%s collections=%s action=%s parsed_roles=%s",
+            user_login,
+            requested_owner_id,
+            requested_col_ids,
+            requested_action,
+            parsed_auth_roles,
+        )
 
     # For each requested collection
     for _requested_col_id in requested_col_ids:
@@ -127,13 +134,14 @@ def get_authorisation(
         # The user has no role that authorizes him to request this collection.
         # Return False if the user is not authorized for at least one collection.
         if not requested_col_ok:
-            logger.warning(
-                "Catalog authorization denied; user=%s owner=%s collection=%s action=%s",
-                user_login,
-                requested_owner_id,
-                _requested_col_id,
-                requested_action,
-            )
+            if log:
+                logger.warning(
+                    "Catalog authorization denied; user=%s owner=%s collection=%s action=%s",
+                    user_login,
+                    requested_owner_id,
+                    _requested_col_id,
+                    requested_action,
+                )
             if raise_if_unauthorized:
                 requested_roles = [
                     f"rs_catalog_{requested_owner_id}:{msg_col_id}_{requested_action}"
@@ -147,13 +155,14 @@ def get_authorisation(
             return False
 
     # Return True if the user is authorized for all collections
-    logger.info(
-        "Catalog authorization granted; user=%s owner=%s collections=%s action=%s",
-        user_login,
-        requested_owner_id,
-        requested_col_ids,
-        requested_action,
-    )
+    if log:
+        logger.info(
+            "Catalog authorization granted; user=%s owner=%s collections=%s action=%s",
+            user_login,
+            requested_owner_id,
+            requested_col_ids,
+            requested_action,
+        )
     return True
 
 
@@ -219,6 +228,7 @@ def get_all_accessible_collections(collections: dict, auth_roles: list, user_log
             requested_col["owner"],
             user_login,
             owner_prefix=True,
+            log=False,
         )
     ]
     logger.info(
