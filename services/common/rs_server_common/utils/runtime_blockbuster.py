@@ -12,9 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""BlockBuster helpers used by the pytest unit tests."""
+"""
+Detect blocking calls in the asyncio event loops of the running services, and in the unit tests.
 
-"""Detect blocking calls in the asyncio event loops of the running services (not in the unit tests)."""
+BlockBuster is enabled during each unit test by the 'blockbuster' fixtures of the conftest.py files. In the running
+services, it is enabled by init_blockbuster() only in local mode, and only in the debug docker images.
+It is disabled in production.
+"""
 
 import functools
 import logging
