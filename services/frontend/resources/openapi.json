@@ -6484,7 +6484,7 @@
           "Catalog"
         ],
         "summary": "Search OData products",
-        "description": "Search by publication-date range and return the matching assets as OData products.",
+        "description": "Search catalog items and return their assets as OData products.",
         "operationId": "search_products_catalog_odata_v1_Products_get",
         "security": [
           {
@@ -6513,6 +6513,28 @@
               "title": "$Filter"
             },
             "description": "OData filter expression. Supports and/or/not, eq/ne/gt/ge/lt/le/in, contains/startswith/endswith on PublicationDate, OriginDate, EvictionDate, ContentDate/Start, ContentDate/End, Name and Id."
+          },
+          {
+            "name": "$orderby",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated product properties with optional asc or desc direction. Supported: Name, ContentType, OriginDate, PublicationDate, EvictionDate, ContentDate/Start and ContentDate/End. Defaults to PublicationDate ascending.",
+              "examples": [
+                "PublicationDate desc"
+              ],
+              "title": "$Orderby"
+            },
+            "description": "Comma-separated product properties with optional asc or desc direction. Supported: Name, ContentType, OriginDate, PublicationDate, EvictionDate, ContentDate/Start and ContentDate/End. Defaults to PublicationDate ascending."
           }
         ],
         "responses": {
