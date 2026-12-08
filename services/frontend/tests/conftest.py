@@ -15,12 +15,20 @@
 """Common fixtures."""
 
 import json
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 
 import pytest
+from blockbuster import BlockBuster, blockbuster_ctx
 from rs_server_frontend.main import Frontend
 from starlette.testclient import TestClient
+
+
+@pytest.fixture(autouse=True)
+def blockbuster() -> Iterator[BlockBuster]:
+    """Detect blocking calls in asyncio event loops."""
+    with blockbuster_ctx() as checker:
+        yield checker
 
 
 @pytest.fixture(scope="session")

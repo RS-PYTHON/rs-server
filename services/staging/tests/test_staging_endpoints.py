@@ -14,6 +14,7 @@
 
 """Test staging module endpoints."""
 
+import asyncio
 import copy
 from datetime import datetime
 
@@ -435,7 +436,7 @@ async def test_processes(
     """
     # ----- Check the behaviour of a response with a correct ogc format
     mocker.patch("rs_server_staging.main.get_config_path", return_value=geoapi_cfg)
-    mocker.patch("rs_server_staging.main.api", init_pygeoapi())
+    mocker.patch("rs_server_staging.main.api", await asyncio.to_thread(init_pygeoapi))
 
     response = staging_client.get("/processes")
     assert response.status_code == HTTP_200_OK

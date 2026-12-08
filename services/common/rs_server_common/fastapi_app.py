@@ -42,6 +42,7 @@ from rs_server_common.settings import docs_params
 from rs_server_common.stac_sortables import RSSortablesClient
 from rs_server_common.utils import init_opentelemetry
 from rs_server_common.utils.logging import Logging
+from rs_server_common.utils.runtime_blockbuster import init_blockbuster
 from stac_fastapi.api.app import StacApi
 from stac_fastapi.api.errors import add_exception_handlers
 from stac_fastapi.api.middleware import ProxyHeaderMiddleware
@@ -143,6 +144,8 @@ def init_app(  # pylint: disable=too-many-locals, too-many-statements
         ###########
         # STARTUP #
         ###########
+
+        init_blockbuster()
 
         # Init objects for dependency injection
         settings.set_http_client(httpx.AsyncClient(timeout=DEFAULT_TIMEOUT_CONFIG))

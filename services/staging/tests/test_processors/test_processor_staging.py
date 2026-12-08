@@ -571,6 +571,7 @@ class TestStagingMainExecution:
         # assertions
         mock_list_clusters.assert_called_once()
         mock_connect.assert_called_once_with("dask-gateway-id")
+        assert isinstance(staging_instance.gateway, Gateway)  # kept to be closed at the end of the job
         mock_client.assert_called_once_with(staging_instance.cluster)
 
         # Ensure logging was called as expected
@@ -581,6 +582,32 @@ class TestStagingMainExecution:
         mock_logger.debug.assert_any_call(
             f"Dask Client: {client} | Cluster dashboard: {mock_connect.return_value.dashboard_link}",
         )
+
+    def test_close_dask_connection_closes_gateway(self, mocker, staging_instance: Staging):
+        """When the job connected to a gateway cluster, close the client, the cluster and the gateway."""
+        client, cluster, gateway = mocker.Mock(), mocker.Mock(), mocker.Mock()
+        staging_instance.cluster = cluster
+        staging_instance.gateway = gateway
+
+        staging_instance.close_dask_connection(client)
+
+        client.close.assert_called_once()
+        cluster.close.assert_called_once_with(shutdown=False)  # the cluster is shared, don't shut it down
+        gateway.close.assert_called_once()
+        assert staging_instance.cluster is None
+        assert staging_instance.gateway is None
+
+    def test_close_dask_connection_local_mode(self, mocker, staging_instance: Staging):
+        """If the cluster was created at startup (LocalCluster), it is shared and not closed."""
+        client, cluster = mocker.Mock(), mocker.Mock()
+        staging_instance.cluster = cluster
+        staging_instance.gateway = None
+
+        staging_instance.close_dask_connection(client)
+
+        client.close.assert_called_once()
+        cluster.close.assert_not_called()
+        assert staging_instance.cluster is cluster
 
     def test_dask_cluster_connect_failure_no_cluster_name(
         self,

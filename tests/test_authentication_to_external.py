@@ -868,16 +868,14 @@ async def test_set_eodag_auth_token_called_once(  # pylint: disable=too-many-loc
 
     # Read the search configuration yaml file
     search_yaml = adgs_utils.search_yaml if adgs else cadip_utils.search_yaml
-    with open(search_yaml, encoding="utf-8") as opened:
+    # Read collection list
+    collections = yaml.safe_load(await asyncio.to_thread(search_yaml.read_text, encoding="utf-8"))["collections"]
+    collection_ids = {collection["id"] for collection in collections}
 
-        # Read collection list
-        collections = yaml.safe_load(opened)["collections"]
-        collection_ids = {collection["id"] for collection in collections}
-
-        # Read eodag provider list = stations.
-        # With cadip, only the token for _session providers are retrieved.
-        suffix = "_session" if cadip else ""
-        all_providers = sorted({collection["station"] + suffix for collection in collections})
+    # Read eodag provider list = stations.
+    # With cadip, only the token for _session providers are retrieved.
+    suffix = "_session" if cadip else ""
+    all_providers = sorted({collection["station"] + suffix for collection in collections})
 
     def mock_station_response(request: PreparedRequest):
         if adgs:

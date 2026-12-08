@@ -14,6 +14,7 @@
 
 """Implement OAuth2 authentication to the KeyCloak server."""
 
+import asyncio
 import os
 from typing import Annotated
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
@@ -142,7 +143,12 @@ async def login(request: Request):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="login method called in local mode",
         )
-    if not KCUTIL.get_user_info(user_id).is_enabled:  # pylint: disable=possibly-used-before-assignment
+    # This makes synchronous HTTP requests to keycloak: don't block the event loop
+    user_info = await asyncio.to_thread(
+        KCUTIL.get_user_info,
+        user_id,
+    )  # pylint: disable=possibly-used-before-assignment
+    if not user_info.is_enabled:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"User {user_login!r} is disabled from KeyCloak.",
@@ -341,7 +347,11 @@ async def get_user_info(request: Request) -> AuthInfo:
         )
 
     # Now call the KeyCloak server again to get the user information (IAM roles, ...) from the user ID
-    user_info = KCUTIL.get_user_info(user_id)  # pylint: disable=possibly-used-before-assignment
+    # This makes synchronous HTTP requests to keycloak: don't block the event loop
+    user_info = await asyncio.to_thread(
+        KCUTIL.get_user_info,
+        user_id,
+    )  # pylint: disable=possibly-used-before-assignment
 
     # If the user is still enabled in KeyCloak
     if user_info.is_enabled:
