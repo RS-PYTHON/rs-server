@@ -36,6 +36,16 @@ from rs_server_common.utils.utils import stac_to_odata
 
 router = APIRouter(prefix=f"{CATALOG_PREFIX}/odata/v1", tags=["Catalog"])
 
+ORDERBY_PROPERTIES = {
+    "Name": "id",
+    "ContentType": "properties.type",
+    "OriginDate": "properties.eopf:origin_datetime",
+    "PublicationDate": "properties.published",
+    "EvictionDate": "properties.eviction_datetime",
+    "ContentDate/Start": "properties.start_datetime",
+    "ContentDate/End": "properties.start_datetime",
+}
+
 
 class ODataQuery(BaseModel):
     """OData query options, accepting both prefixed and unprefixed names."""
@@ -52,6 +62,17 @@ class ODataQuery(BaseModel):
             "ContentDate/Start, ContentDate/End, Name and Id."
         ),
         examples=["PublicationDate gt 2026-01-01T00:00:00Z and PublicationDate lt 2026-02-01T00:00:00Z"],
+    )
+    orderby: str | None = Field(
+        default=None,
+        alias="$orderby",
+        min_length=1,
+        description=(
+            "Comma-separated product properties with optional asc or desc direction. "
+            "Supported: Name, ContentType, OriginDate, PublicationDate, EvictionDate, "
+            "ContentDate/Start and ContentDate/End. Defaults to PublicationDate ascending."
+        ),
+        examples=["PublicationDate desc"],
     )
 
     @model_validator(mode="before")
@@ -91,6 +112,22 @@ class ODataError(BaseModel):
     description: str
 
 
+def orderby_to_sortby(orderby: str | None) -> str:
+    """Translate supported OData product ordering to STAC search ordering."""
+    if orderby is None:
+        orderby = "PublicationDate"
+    fields = []
+    for term in orderby.split(","):
+        parts = term.split()
+        if not 1 <= len(parts) <= 2 or parts[0] not in ORDERBY_PROPERTIES:
+            raise HTTPException(status_code=400, detail=f"Unsupported $orderby term: {term!r}.")
+        direction = parts[1] if len(parts) == 2 else "asc"
+        if direction not in ("asc", "desc"):
+            raise HTTPException(status_code=400, detail=f"Invalid $orderby direction: {direction!r}.")
+        fields.append(("-" if direction == "desc" else "+") + ORDERBY_PROPERTIES[parts[0]])
+    return ",".join(fields)
+
+
 @router.get(
     "/Products",
     summary="Search OData products",
@@ -107,14 +144,14 @@ async def search_products(
     request: Request,
     options: Annotated[ODataQuery, Query()],
 ) -> ODataProductList | Response:
-    """Search by publication-date range and return the matching assets as OData products."""
-    if options.filter is None:
-        raise HTTPException(status_code=400, detail="The $filter (or filter) query parameter is required.")
-    try:
-        cql2_filter = odata_filter_to_cql2(options.filter)
-    except ODataFilterError as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid $filter: {exc}") from exc
-    stac_params = {"filter-lang": "cql2-json", "filter": json.dumps(cql2_filter)}
+    """Search catalog items and return their assets as OData products."""
+    stac_params = {"sortby": orderby_to_sortby(options.orderby)}
+    if options.filter is not None:
+        try:
+            cql2_filter = odata_filter_to_cql2(options.filter)
+        except ODataFilterError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid $filter: {exc}") from exc
+        stac_params.update({"filter-lang": "cql2-json", "filter": json.dumps(cql2_filter)})
 
     # Use an independent STAC request context, retaining the authenticated state
     # without changing the public request or making another HTTP request.
@@ -127,10 +164,13 @@ async def search_products(
     search_request = Request(scope, request.receive)
 
     async def search(prepared_request: Request) -> Response:
+        # stac-fastapi iterates over sortby fields despite annotating the parameter as str.
+        sortby = prepared_request.query_params["sortby"].split(",")
         results = await api.client.get_search(
             request=prepared_request,
             filter_expr=prepared_request.query_params.get("filter"),
             filter_lang=prepared_request.query_params.get("filter-lang"),
+            sortby=sortby,  # type: ignore[arg-type]
         )
         return StreamingResponse(iter([json.dumps(results)]), media_type="application/geo+json")
 
