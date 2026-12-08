@@ -39,6 +39,7 @@ from rs_server_catalog.data_management.user_handler import (
 from rs_server_catalog.middleware.request_manager import CatalogRequestManager
 from rs_server_catalog.middleware.response_manager import CatalogResponseManager
 from rs_server_catalog.stac_api import api
+from rs_server_catalog.utils import CATALOG_PREFIX
 from rs_server_common import settings as common_settings
 from rs_server_common.utils.logging import Logging
 from stac_fastapi.pgstac.core import CoreCrudClient
@@ -232,8 +233,11 @@ class UserCatalog:  # pylint: disable=too-few-public-methods
         return managed_response
 
     async def manage_options_request(self, request: Request) -> Response | None:
-        """Return the methods allowed on the four public transaction resources."""
+        """Return the methods allowed on the catalog root and transaction resources."""
         path = request.scope["path"]
+        if path in (CATALOG_PREFIX, f"{CATALOG_PREFIX}/"):
+            # The root is read-only; collection creation uses /collections.
+            return Response(status_code=HTTP_204_NO_CONTENT, headers={"Allow": "GET, OPTIONS"})
         if path == CATALOG_COLLECTIONS:
             # Any authenticated user can create a collection they own.
             return Response(status_code=HTTP_204_NO_CONTENT, headers={"Allow": "GET, POST, OPTIONS"})

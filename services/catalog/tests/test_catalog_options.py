@@ -106,6 +106,23 @@ async def test_options_missing_resource(resource):
         await handler.manage_options_request(request)
 
 
+@pytest.mark.parametrize("root_path", ["/catalog", "/catalog/"])
+def test_options_root(monkeypatch, root_path):
+    """The root permission check must not redirect or reach the backend router."""
+    monkeypatch.setattr(settings, "LOCAL_MODE", True)
+    monkeypatch.setattr(settings, "CLUSTER_MODE", False)
+    backend = AsyncMock()
+    monkeypatch.setattr(api, "client", backend)
+    client = TestClient(app)
+    response = client.options(root_path, headers={"Origin": "http://localhost:8103"}, follow_redirects=False)
+    assert response.status_code == 204
+    assert response.content == b""
+    assert response.headers["allow"] == "GET, OPTIONS"
+    assert "Allow" in response.headers["access-control-expose-headers"]
+    backend.get_collection.assert_not_awaited()
+    backend.get_item.assert_not_awaited()
+
+
 def test_options_cors_and_dispatch(monkeypatch):
     """Exercise the installed middleware stack without reaching pgSTAC."""
     monkeypatch.setattr(settings, "LOCAL_MODE", True)
