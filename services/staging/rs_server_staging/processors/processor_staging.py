@@ -435,11 +435,9 @@ class Staging(
             len(item_collection.features),
         )
         if not await self.check_catalog(catalog_collection, item_collection.features):
-            return await self.alog_job_execution(
-                JobStatus.failed,
-                0,
-                f"Failed to start the staging process. Checking the collection '{catalog_collection}' failed !",
-            )
+            # check_catalog has already failed the job with the detailed reason: don't overwrite it
+            self.logger.info("Stopping staging job %s after catalog check failure", self.job_id)
+            return self._get_execute_result()
 
         await self.alog_job_execution(JobStatus.running, 0, "Successfully searched catalog")
 
@@ -627,6 +625,12 @@ class Staging(
                 return False
 
             response.raise_for_status()
+            self.log_job_execution(
+                JobStatus.failed,
+                0,
+                f"Failed to check catalog collection '{catalog_collection}': "
+                f"unexpected HTTP status {response.status_code}",
+            )
 
         except (RequestException, JSONDecodeError, RuntimeError) as exc:
             # If anything fails, log failure and exit.
@@ -639,7 +643,7 @@ class Staging(
             self.log_job_execution(
                 JobStatus.failed,
                 0,
-                f"Failed to check catalog collection: {_describe_exception(exc)}",
+                f"Failed to check catalog collection '{catalog_collection}': {_describe_exception(exc)}",
             )
         return False
 
@@ -695,6 +699,11 @@ class Staging(
             self.logger.debug("Catalog search response for job %s: %s", self.job_id, item_collection)
             if not item_collection.get("type") or item_collection.get("type") != "FeatureCollection":
                 self.logger.error("Failed to search catalog, no expected response received")
+                await self.alog_job_execution(
+                    JobStatus.failed,
+                    0,
+                    "Failed to search catalog: the response is not a FeatureCollection",
+                )
                 return False
             # for debugging only
             for item in item_collection.get("features"):
