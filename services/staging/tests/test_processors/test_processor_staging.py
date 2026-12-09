@@ -70,9 +70,15 @@ class TestStaging:
         staging_inputs: dict,
         asyncio_loop,
     ):
-        """Test execute method while a asyncio loop is running"""
+        """The detailed reason set by check_catalog must not be overwritten by a generic message"""
+        detailed_message = "Catalog collection 'test_collection' does not exist"
         spy_log_job = mocker.spy(staging_instance, "log_job_execution")
-        mock_check_catalog = mocker.patch.object(staging_instance, "check_catalog", return_value=False)
+
+        async def failing_check_catalog(*_args, **_kwargs):
+            staging_instance.log_job_execution(JobStatus.failed, 0, detailed_message)
+            return False
+
+        mock_check_catalog = mocker.patch.object(staging_instance, "check_catalog", side_effect=failing_check_catalog)
         # Simulate an already running event loop
         mocker.patch.object(asyncio, "get_event_loop", return_value=asyncio_loop)
         mocker.patch.object(asyncio_loop, "is_running", return_value=True)
@@ -81,16 +87,8 @@ class TestStaging:
         result = await staging_instance.execute(staging_inputs)
 
         # Assertions
-        assert spy_log_job.call_count == 1
-        spy_log_job.assert_has_calls(
-            [
-                call(
-                    JobStatus.failed,
-                    0,
-                    "Failed to start the staging process. Checking the collection 'test_collection' failed !",
-                ),
-            ],
-        )
+        spy_log_job.assert_called_once_with(JobStatus.failed, 0, detailed_message)
+        assert staging_instance.message == detailed_message
         mock_check_catalog.assert_called_once()
 
         assert result == ("application/json", {"failed": staging_instance.job_id})

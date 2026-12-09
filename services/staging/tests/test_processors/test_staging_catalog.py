@@ -135,7 +135,7 @@ class TestStagingCatalog:
             mock_log_job_execution.assert_called_once_with(
                 JobStatus.failed,
                 0,
-                f"Failed to check catalog collection: {get_err_msg}",
+                f"Failed to check catalog collection 'test_collection': {get_err_msg}",
             )
 
         # Mock the requests.get method
@@ -214,7 +214,7 @@ class TestStagingCatalog:
         mock_log_job_execution.assert_called_once_with(
             JobStatus.failed,
             0,
-            "Failed to check catalog collection: timed out",
+            "Failed to check catalog collection 'test_collection': timed out",
         )
 
     def test_check_if_collection_exists_missing_collection(self, mocker, staging_instance: Staging):
@@ -303,6 +303,40 @@ class TestStagingCatalog:
             JobStatus.failed,
             0,
             "Failed to search catalog: 503 Service Unavailable",
+        )
+
+    def test_check_if_collection_exists_unexpected_status(self, mocker, staging_instance: Staging):
+        """An unexpected non-error HTTP status fails the job with an explicit message."""
+        mock_log_job_execution = mocker.patch.object(staging_instance, "log_job_execution")
+        mocker.patch("requests.get", return_value=mocker.Mock(status_code=204))
+
+        assert staging_instance.check_if_collection_exists("test_collection") is False
+        mock_log_job_execution.assert_called_once_with(
+            JobStatus.failed,
+            0,
+            "Failed to check catalog collection 'test_collection': unexpected HTTP status 204",
+        )
+
+    @pytest.mark.asyncio
+    async def test_check_catalog_search_unexpected_response(
+        self,
+        mocker,
+        staging_instance: Staging,
+        staging_inputs: dict,
+    ):
+        """A catalog search response that is not a FeatureCollection fails the job with an explicit message."""
+        mocker.patch.object(staging_instance, "check_if_collection_exists", return_value=True)
+        mock_log_job_execution = mocker.patch.object(staging_instance, "log_job_execution")
+        mock_response = mocker.Mock()
+        mock_response.json.return_value = {"type": "Feature"}
+        mocker.patch("rs_server_common.settings.http_client", return_value=httpx.AsyncClient())
+        mocker.patch("httpx.AsyncClient.get", return_value=mock_response)
+
+        assert await self._call_check_catalog(staging_instance, staging_inputs) is False
+        mock_log_job_execution.assert_called_once_with(
+            JobStatus.failed,
+            0,
+            "Failed to search catalog: the response is not a FeatureCollection",
         )
 
     @pytest.mark.asyncio
