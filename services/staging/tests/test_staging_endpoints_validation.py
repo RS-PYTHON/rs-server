@@ -106,7 +106,7 @@ async def test_validate_response():
 
     # ----- Check that the validation method doesn't raise any error if the respons
     # has a valid format
-    validate_response(mock_request, valid_response)
+    await validate_response(mock_request, valid_response)
 
     # ----- Check that a Starlette response which is not compliant with ogc raises
     # the appropriate validation exception
@@ -114,5 +114,5 @@ async def test_validate_response():
     wrong_response.pop("jobID")  # Remove a required ogc attribute
 
     with pytest.raises(Exception) as excinfo:
-        validate_response(mock_request, wrong_response)
+        await validate_response(mock_request, wrong_response)
     assert "'jobID' is a required property" in str(excinfo.value)

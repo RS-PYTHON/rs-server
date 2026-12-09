@@ -17,6 +17,7 @@
 """Docstring to be added."""
 
 # pylint: disable=R0913,R0914, W0613, W0621  # Too many arguments, Too many local variables, unused-argument
+import asyncio
 import filecmp
 import os
 import os.path as osp
@@ -934,7 +935,7 @@ def test_transfer_from_s3_to_s3(
 
 @pytest.mark.unit
 @pytest.mark.parametrize("single_file", [True, False], ids=["single", "multiple"])
-async def test_delete_key_from_s3(mocker, single_file: bool):
+def test_delete_key_from_s3(mocker, single_file: bool):
     """Test the deletion of one or several files from an S3 bucket.
 
     This unit test verifies the functionality of deleting a file from an S3 bucket using the `delete_key_from_s3`
@@ -982,7 +983,7 @@ async def test_delete_key_from_s3(mocker, single_file: bool):
                 s3_handler.delete_key_from_s3(bucket, files_to_be_deleted[0])
             else:
                 spy = mocker.spy(s3_handler.s3_client, "delete_objects")
-                await s3_handler.adelete_keys_from_s3(keys_to_be_deleted)
+                asyncio.run(s3_handler.adelete_keys_from_s3(keys_to_be_deleted))
                 # The actual number of calls depends on batching.
                 # 21 files, batch 10 -> 3 calls (10, 10, 1)
                 assert spy.call_count == 3
@@ -1030,7 +1031,7 @@ async def test_delete_key_from_s3(mocker, single_file: bool):
             s3_handler.s3_client.delete_objects = mocker.Mock(side_effect=RuntimeError("Force Retry"))
 
             try:
-                await s3_handler.adelete_keys_from_s3(keys_to_be_deleted)
+                asyncio.run(s3_handler.adelete_keys_from_s3(keys_to_be_deleted))
             except RuntimeError:
                 assert False, "s3_handler.adelete_keys_from_s3 raised exception !"
 

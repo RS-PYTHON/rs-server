@@ -37,6 +37,7 @@ dependencies = [
 # Dev dependencies of all the services, installed by default by 'uv sync'
 [dependency-groups]
 dev = [
+    {include-group = "debug"},
     "bandit>=1.9.4,<2",
     "black>=26.3.1",
     "click>=8.3.3",
@@ -65,6 +66,10 @@ dev = [
     "sphinx-rtd-theme>=3.0.1,<4",
     "sqlalchemy-utils>=0.43.0,<0.44",
     "types-requests>=2.33.0.20260513,<3",
+]
+# Installed in the debug docker images (DEBUG_MODE=true), exported from uv.lock by the CI.
+debug = [
+    "blockbuster>=1.5.29,<1.6",
 ]
 
 [tool.uv]

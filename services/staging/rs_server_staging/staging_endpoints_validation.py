@@ -14,6 +14,7 @@
 
 """OpenAPI-core helpers for OGC validation of staging endpoints."""
 
+import asyncio
 import json
 import os
 import os.path as osp
@@ -59,14 +60,13 @@ async def validate_request(request: Request) -> dict[Any, Any]:
         (dict) dictionary corresponding to the valid staging body
 
     """
-    if not os.path.isfile(PATH_TO_YAML_OPENAPI):
-        raise FileNotFoundError(f"The following file path was not found: {PATH_TO_YAML_OPENAPI}")
     try:
         body = await request.body()
         logger.info("Validating staging request %s %s", request.method, request.url.path)
         logger.debug("Staging request body for validation: %s", body)
         openapi_request = StarletteOpenAPIRequest(request, body)
-        OPENAPI.validate_request(openapi_request)
+        # The validation lazily reads the referenced schema files: don't block the event loop
+        await asyncio.to_thread(OPENAPI.validate_request, openapi_request)
         parsed_body = json.loads(body) if body else None  # type: ignore
         logger.info("Validated staging request %s %s", request.method, request.url.path)
         return parsed_body  # type: ignore
@@ -76,7 +76,7 @@ async def validate_request(request: Request) -> dict[Any, Any]:
         raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=f"Request body validation failed: {e}") from e
 
 
-def validate_response(request: Request, data: dict, status_code=HTTP_200_OK):
+async def validate_response(request: Request, data: dict, status_code=HTTP_200_OK):
     """
     Validate an endpoint response according to the OGC API Processes schema.
 
@@ -94,5 +94,6 @@ def validate_response(request: Request, data: dict, status_code=HTTP_200_OK):
     logger.debug("Staging response data for validation: %s", data)
     openapi_request = StarletteOpenAPIRequest(request)
     openapi_response = StarletteOpenAPIResponse(json_response)
-    OPENAPI.validate_response(openapi_request, openapi_response)
+    # The validation lazily reads the referenced schema files: don't block the event loop
+    await asyncio.to_thread(OPENAPI.validate_response, openapi_request, openapi_response)
     logger.info("Validated staging response for %s %s", request.method, request.url.path)

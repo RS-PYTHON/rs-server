@@ -43,6 +43,7 @@ from rs_server_common.middlewares import (
 )
 from rs_server_common.utils import init_opentelemetry
 from rs_server_common.utils.logging import Logging
+from rs_server_common.utils.runtime_blockbuster import init_blockbuster
 from stac_fastapi.pgstac.db import close_db_connection, connect_to_db
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
@@ -146,6 +147,7 @@ lifecycle = DataLifecycle(app, api.client)
 @asynccontextmanager
 async def lifespan(my_app: FastAPI):
     """The lifespan function."""
+    init_blockbuster()
     try:
         # Connect to the databse
         db_info = f"'{env['PGUSER']}@{env['PGHOST']}:{env['PGPORT']}'"

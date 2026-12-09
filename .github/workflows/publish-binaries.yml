@@ -323,6 +323,11 @@ jobs:
             --output-file ./build_context_path/constraints.txt
           cat ./build_context_path/constraints.txt
 
+      - name: Export the debug dependencies (blockbuster) from uv.lock
+        # Pinned versions and hashes of the 'debug' dependency group, i.e. blockbuster and its dependency forbiddenfruit.
+        # Only used by the Dockerfiles when DEBUG_MODE=true, to install blockbuster in the debug images.
+        run: uv export --frozen --only-group debug --no-emit-workspace --no-header -o ./build_context_path/requirements-debug.txt
+
       - run: ls ./build_context_path
       - id: publish-docker
         uses: RS-PYTHON/actions/.github/actions/publish-docker@develop
