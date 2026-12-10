@@ -281,7 +281,7 @@ def _external_id(value: UUID) -> str:
 PROPERTIES: dict[str, Prop] = {
     "PublicationDate": Prop("published", "datetime"),
     "OriginDate": Prop("eopf:origin_datetime", "datetime"),
-    "EvictionDate": Prop("expires", "datetime"),
+    "EvictionDate": Prop("eviction_datetime", "datetime"),
     "ContentDate/Start": Prop("start_datetime", "datetime"),
     "ContentDate/End": Prop("end_datetime", "datetime"),
     "Name": Prop("id", "string", _strip_zarr_zip),
