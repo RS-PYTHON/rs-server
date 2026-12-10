@@ -35,8 +35,12 @@ The owner has all the rights on its collections. The other users need the
 `rs_catalog_<owner>:<collection>_<read|write|download>` roles, see
 [User rights](https://github.com/RS-PYTHON/rs-documentation/blob/develop/docs/getting-started/user-rights.md#catalog).
 
-> **Note:** internally, the collections are stored in pgstac as `<owner>_<collection>`, because pgstac does not
-> handle the ownership. This internal identifier is never returned by the API.
+> **Note:** the collections are stored in pgstac as `<owner>_<collection>`, because pgstac does not
+> handle the ownership. This identifier is also the `id` returned by the API (collections, items `collection`
+> field, search results, deletion response), so that it is unique in the catalog. It is the one to use in the
+> `collections` parameter of `/catalog/search`. In the URLs, keep using `<owner>:<collection>`, and in the
+> `POST /catalog/collections` body keep the short `id`, e.g. `my-collection`: the links of the returned
+> objects always contain `<owner>:<collection>`.
 
 ## Endpoints
 
