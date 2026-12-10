@@ -806,8 +806,7 @@ class S3StorageHandler:
                 ObjectAttributes=["ETag"],
             )
         except (botocore.client.ClientError, botocore.exceptions.BotoCoreError) as error:
-            self.logger.exception("Failed to get object attributes for s3://%s/%s: %s", bucket, key, error)
-            raise RuntimeError(f"Failed to get object attributes for s3://{bucket}/{key}") from error
+            self.logger.warning("Failed to get object attributes for s3://%s/%s: %s", bucket, key, error)
 
     def wait_timeout(self, timeout):
         """
