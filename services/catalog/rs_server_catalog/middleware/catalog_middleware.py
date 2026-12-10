@@ -34,6 +34,7 @@ from rs_server_catalog.data_management.user_handler import get_user, reroute_url
 from rs_server_catalog.middleware.request_manager import CatalogRequestManager
 from rs_server_catalog.middleware.response_manager import CatalogResponseManager
 from rs_server_catalog.stac_api import api
+from rs_server_catalog.utils import CATALOG_PREFIX
 from rs_server_common import settings as common_settings
 from rs_server_common.utils.logging import Logging
 from stac_fastapi.pgstac.core import CoreCrudClient
@@ -55,6 +56,9 @@ class CatalogMiddleware(BaseHTTPMiddleware):  # pylint: disable=too-few-public-m
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         """Redirect the user catalog specific endpoint and adapt the response content."""
+        if request.scope["path"].startswith(f"{CATALOG_PREFIX}/odata/v1/"):
+            return await call_next(request)
+
         # NOTE: maybe we could move the UserCatalog.dispatch here but I'm not sure it's thread-safe.
         # Maybe this is the reason why we init a new UserCatalog instance everytime. To be confirmed.
         return await UserCatalog(api.client).dispatch(request, call_next)

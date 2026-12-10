@@ -6478,6 +6478,129 @@
         }
       }
     },
+    "/catalog/odata/v1/Products": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Search OData products",
+        "description": "Search catalog items and return their assets as OData products.",
+        "operationId": "search_products_catalog_odata_v1_Products_get",
+        "security": [
+          {
+            "API key authentication": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "$filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "OData filter expression. Supports and/or/not, eq/ne/gt/ge/lt/le/in, contains/startswith/endswith on PublicationDate, OriginDate, EvictionDate, ContentDate/Start, ContentDate/End, Name and Id.",
+              "examples": [
+                "PublicationDate gt 2026-01-01T00:00:00Z and PublicationDate lt 2026-02-01T00:00:00Z"
+              ],
+              "title": "$Filter"
+            },
+            "description": "OData filter expression. Supports and/or/not, eq/ne/gt/ge/lt/le/in, contains/startswith/endswith on PublicationDate, OriginDate, EvictionDate, ContentDate/Start, ContentDate/End, Name and Id."
+          },
+          {
+            "name": "$orderby",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated product properties with optional asc or desc direction. Supported: Name, ContentType, OriginDate, PublicationDate, EvictionDate, ContentDate/Start and ContentDate/End. Defaults to PublicationDate ascending.",
+              "examples": [
+                "PublicationDate desc"
+              ],
+              "title": "$Orderby"
+            },
+            "description": "Comma-separated product properties with optional asc or desc direction. Supported: Name, ContentType, OriginDate, PublicationDate, EvictionDate, ContentDate/Start and ContentDate/End. Defaults to PublicationDate ascending."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataProductList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unsupported filter or query option",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication or authorization failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid query parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Catalog error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ODataError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/processes": {
       "get": {
         "tags": [
@@ -10222,6 +10345,60 @@
         },
         "type": "array",
         "title": "Links"
+      },
+      "ODataError": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "description"
+        ],
+        "title": "ODataError",
+        "description": "Error representation produced by the catalog exception middleware."
+      },
+      "ODataProduct": {
+        "properties": {
+          "Name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "GeoFootprint": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Geofootprint"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "Name"
+        ],
+        "title": "ODataProduct",
+        "description": "An asset exposed as a product by the current STAC-to-OData mapping."
+      },
+      "ODataProductList": {
+        "items": {
+          "$ref": "#/components/schemas/ODataProduct"
+        },
+        "type": "array",
+        "title": "ODataProductList",
+        "description": "The existing JSON product list, without changing its wire format."
       },
       "PartialCollection": {
         "properties": {

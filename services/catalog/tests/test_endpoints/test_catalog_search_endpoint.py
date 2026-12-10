@@ -388,6 +388,14 @@ class TestCatalogSearchEndpointWithTemporalFilters:
         t1+dt1 = 2025-06-01T00:00:00Z
     """
 
+    @pytest.mark.parametrize("orderby,reverse", [("Name", False), ("Name asc", False), ("Name desc", True)])
+    def test_odata_orderby(self, client, temporal_filters_test_data, orderby, reverse):
+        response = client.get("/catalog/odata/v1/Products", params={"$orderby": orderby})
+        assert response.status_code == fastapi.status.HTTP_200_OK
+        names = [product["Name"] for product in response.json()]
+        assert len(names) == 4
+        assert names == sorted(names, reverse=reverse)
+
     def test_search_endpoint_with_odata(self, client, temporal_filters_test_data):
         d1 = "2000-01-01T00:00:00Z"
         d2 = "2999-01-01T00:00:00Z"
@@ -395,7 +403,7 @@ class TestCatalogSearchEndpointWithTemporalFilters:
         # Search with odata filter on the same dates
         odata_params = {"filter": f"PublicationDate gt {d1} and PublicationDate lt {d2}"}
 
-        response = client.get("/odata/v1/Products?", params=odata_params)
+        response = client.get("/catalog/odata/v1/Products?", params=odata_params)
         assert response.status_code == fastapi.status.HTTP_200_OK
         content = json.loads(response.content)
         assert len(content) == 4
