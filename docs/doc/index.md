@@ -35,7 +35,7 @@ Using STAC brings several advantages:
 
 - **Interoperability**: STAC is an open, widely adopted standard, also used by the
   [Copernicus Data Space Ecosystem](https://documentation.dataspace.copernicus.eu/APIs/STAC.html) and by the
-  [EOPF](https://eopf.copernicus.eu/) products. RS-Python data is compatible with many external tools, libraries and
+  [EOPF](https://eof.esa.int/eopf/) products. RS-Python data is compatible with many external tools, libraries and
   platforms, see the [STAC ecosystem](https://stacspec.org/en/about/tools-resources/).
 - **Uniform data model**: all the datasets, internal or external, are described with the same structure, which
   simplifies their discovery and integration.
