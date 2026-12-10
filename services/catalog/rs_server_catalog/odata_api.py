@@ -43,7 +43,7 @@ ORDERBY_PROPERTIES = {
     "PublicationDate": "properties.published",
     "EvictionDate": "properties.eviction_datetime",
     "ContentDate/Start": "properties.start_datetime",
-    "ContentDate/End": "properties.start_datetime",
+    "ContentDate/End": "properties.end_datetime",
 }
 
 
