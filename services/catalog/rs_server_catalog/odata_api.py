@@ -98,7 +98,7 @@ class ODataProduct(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     Name: str
-    GeoFootPrint: dict | None = None
+    GeoFootprint: dict | None = None
 
 
 class ODataProductList(RootModel[list[ODataProduct]]):
