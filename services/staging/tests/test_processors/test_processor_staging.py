@@ -70,9 +70,15 @@ class TestStaging:
         staging_inputs: dict,
         asyncio_loop,
     ):
-        """Test execute method while a asyncio loop is running"""
+        """The detailed reason set by check_catalog must not be overwritten by a generic message"""
+        detailed_message = "Catalog collection 'test_collection' does not exist"
         spy_log_job = mocker.spy(staging_instance, "log_job_execution")
-        mock_check_catalog = mocker.patch.object(staging_instance, "check_catalog", return_value=False)
+
+        async def failing_check_catalog(*_args, **_kwargs):
+            staging_instance.log_job_execution(JobStatus.failed, 0, detailed_message)
+            return False
+
+        mock_check_catalog = mocker.patch.object(staging_instance, "check_catalog", side_effect=failing_check_catalog)
         # Simulate an already running event loop
         mocker.patch.object(asyncio, "get_event_loop", return_value=asyncio_loop)
         mocker.patch.object(asyncio_loop, "is_running", return_value=True)
@@ -81,16 +87,8 @@ class TestStaging:
         result = await staging_instance.execute(staging_inputs)
 
         # Assertions
-        assert spy_log_job.call_count == 1
-        spy_log_job.assert_has_calls(
-            [
-                call(
-                    JobStatus.failed,
-                    0,
-                    "Failed to start the staging process. Checking the collection 'test_collection' failed !",
-                ),
-            ],
-        )
+        spy_log_job.assert_called_once_with(JobStatus.failed, 0, detailed_message)
+        assert staging_instance.message == detailed_message
         mock_check_catalog.assert_called_once()
 
         assert result == ("application/json", {"failed": staging_instance.job_id})
@@ -571,6 +569,7 @@ class TestStagingMainExecution:
         # assertions
         mock_list_clusters.assert_called_once()
         mock_connect.assert_called_once_with("dask-gateway-id")
+        assert isinstance(staging_instance.gateway, Gateway)  # kept to be closed at the end of the job
         mock_client.assert_called_once_with(staging_instance.cluster)
 
         # Ensure logging was called as expected
@@ -581,6 +580,32 @@ class TestStagingMainExecution:
         mock_logger.debug.assert_any_call(
             f"Dask Client: {client} | Cluster dashboard: {mock_connect.return_value.dashboard_link}",
         )
+
+    def test_close_dask_connection_closes_gateway(self, mocker, staging_instance: Staging):
+        """When the job connected to a gateway cluster, close the client, the cluster and the gateway."""
+        client, cluster, gateway = mocker.Mock(), mocker.Mock(), mocker.Mock()
+        staging_instance.cluster = cluster
+        staging_instance.gateway = gateway
+
+        staging_instance.close_dask_connection(client)
+
+        client.close.assert_called_once()
+        cluster.close.assert_called_once_with(shutdown=False)  # the cluster is shared, don't shut it down
+        gateway.close.assert_called_once()
+        assert staging_instance.cluster is None
+        assert staging_instance.gateway is None
+
+    def test_close_dask_connection_local_mode(self, mocker, staging_instance: Staging):
+        """If the cluster was created at startup (LocalCluster), it is shared and not closed."""
+        client, cluster = mocker.Mock(), mocker.Mock()
+        staging_instance.cluster = cluster
+        staging_instance.gateway = None
+
+        staging_instance.close_dask_connection(client)
+
+        client.close.assert_called_once()
+        cluster.close.assert_not_called()
+        assert staging_instance.cluster is cluster
 
     def test_dask_cluster_connect_failure_no_cluster_name(
         self,

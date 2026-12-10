@@ -1,4 +1,3 @@
-#!/usr/bin/env bash
 # Copyright 2023-2026 Airbus, CS Group
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,19 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-set -euo pipefail
+"""Common fixtures."""
 
-SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
-ROOT_DIR="$(realpath $SCRIPT_DIR/..)"
+from collections.abc import Iterator
 
-# In each subproject, install dependencies with poetry
-for f in $(find "$ROOT_DIR" -name pyproject.toml); do
-    (set -x
-        cd $(dirname $f)
-        poetry lock --regenerate
-        poetry install --with dev || poetry install
-        if [[ " $@ " == *" --otel "* ]]; then
-            poetry run opentelemetry-bootstrap -a install || true # install otel instrumentation packages for dependencies
-        fi
-    )
-done
+import pytest
+from blockbuster import BlockBuster, blockbuster_ctx
+
+
+@pytest.fixture(autouse=True)
+def blockbuster() -> Iterator[BlockBuster]:
+    """Detect blocking calls in asyncio event loops."""
+    with blockbuster_ctx() as checker:
+        yield checker

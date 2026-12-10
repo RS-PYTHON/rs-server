@@ -14,6 +14,7 @@
 
 """rs server staging main module."""
 
+import asyncio
 import copy
 
 # pylint: disable=E0401
@@ -46,6 +47,7 @@ from rs_server_common.middlewares import (
 )
 from rs_server_common.utils import init_opentelemetry
 from rs_server_common.utils.logging import Logging
+from rs_server_common.utils.runtime_blockbuster import init_blockbuster
 from rs_server_common.utils.utils2 import filelock
 from rs_server_staging import Base
 from rs_server_staging.jobs_table import get_table_model as rspy_get_table_model
@@ -273,14 +275,17 @@ async def app_lifespan(fastapi_app: FastAPI):  # pylint: disable=too-many-statem
     Raises:
         KeyError: If no clusters are found during an attempt to connect via the `Gateway`.
     """
+    init_blockbuster()
     logger.info("Starting up the application...")
     # Create jobs table
-    process_manager = init_db()
+    # It retries to reach the database, with pauses, until it is available: don't block the event loop
+    process_manager = await asyncio.to_thread(init_db)
     # In local mode, if the gateway is not defined, create a dask LocalCluster
     cluster = None
     if common_settings.LOCAL_MODE and ("RSPY_DASK_STAGING_CLUSTER_NAME" not in os.environ):
         # Create the LocalCluster only in local mode
-        cluster = LocalCluster()
+        # It starts an event loop in a background thread and waits for it: don't block the event loop
+        cluster = await asyncio.to_thread(LocalCluster)
         logger.info("Local Dask cluster created at startup.")
 
     fastapi_app.state.process_manager = process_manager
@@ -299,7 +304,7 @@ async def app_lifespan(fastapi_app: FastAPI):  # pylint: disable=too-many-statem
     # Shutdown logic (cleanup)
     logger.info("Shutting down the application...")
     if common_settings.LOCAL_MODE and cluster:
-        cluster.close()
+        await asyncio.to_thread(cluster.close)
         logger.info("Local Dask cluster shut down.")
 
     # Close objects for dependency injection
@@ -331,7 +336,7 @@ async def get_processes(request: Request):
                 "version": "1.0.0",
             },
         )
-    validate_response(request, processes)
+    await validate_response(request, processes)
     return JSONResponse(status_code=HTTP_200_OK, content=processes)
 
 
@@ -355,7 +360,7 @@ async def get_resource(request: Request, resource: str):
             "id": api.config["resources"][resource]["processor"]["name"],
             "version": "1.0.0",
         }
-        validate_response(request, process)
+        await validate_response(request, process)
         return JSONResponse(status_code=HTTP_200_OK, content=process)
 
     return JSONResponse(status_code=HTTP_404_NOT_FOUND, content=f"Resource {resource} not found")
@@ -448,13 +453,16 @@ async def execute_process(
     processor_name = api.config["resources"][resource]["processor"]["name"]
     if processor_name in processors:
         processor = processors[processor_name]
-        _, staging_status = await processor(
+        # The processor creates the job in the database when it is instantiated
+        staging_processor = await asyncio.to_thread(
+            processor,
             request,
             app.state.process_manager,
             app.state.dask_cluster,
             app.state.station_token_list,
             app.state.station_token_list_lock,
-        ).execute(valid_body["inputs"])
+        )
+        _, staging_status = await staging_processor.execute(valid_body["inputs"])
 
         # Get identifier of the current job
         status_dict = {
@@ -465,8 +473,10 @@ async def execute_process(
             "dismissed": HTTP_500_INTERNAL_SERVER_ERROR,
         }
         id_key = [status for status in status_dict if status in staging_status][0]
-        formatted_job_data = format_job_data(app.state.process_manager.get_job(staging_status[id_key]))
-        validate_response(request, formatted_job_data, HTTP_201_CREATED)
+        formatted_job_data = format_job_data(
+            await asyncio.to_thread(app.state.process_manager.get_job, staging_status[id_key]),
+        )
+        await validate_response(request, formatted_job_data, HTTP_201_CREATED)
         return JSONResponse(status_code=HTTP_201_CREATED, content=formatted_job_data)
     return JSONResponse(status_code=HTTP_404_NOT_FOUND, content=f"Processor {processor_name!r} not found")
 
@@ -476,14 +486,14 @@ async def execute_process(
 async def get_job_status_endpoint(request: Request, job_id=Annotated[str, Path(..., title="The ID of the job")]):
     """Used to get status of processing job."""
     try:
-        job = app.state.process_manager.get_job(job_id)
+        job = await asyncio.to_thread(app.state.process_manager.get_job, job_id)
     except JobNotFoundError:  # pylint: disable=W0718
         # Handle case when job_id is not found
         return JSONResponse(status_code=HTTP_404_NOT_FOUND, content=f"Job with ID {job_id} not found")
 
     auth_validation("read", job["processID"], request=request, staging_process=True)
     formatted_job_data = format_job_data(job)
-    validate_response(request, formatted_job_data)
+    await validate_response(request, formatted_job_data)
     return JSONResponse(status_code=HTTP_200_OK, content=formatted_job_data)
 
 
@@ -492,8 +502,8 @@ async def get_jobs_endpoint(request: Request):
     """Returns the status of all jobs."""
     try:
         # Generate an output conform to OGC process specifications
-        formatted_jobs_data = format_jobs_data(app.state.process_manager.get_jobs())
-        validate_response(request, formatted_jobs_data)
+        formatted_jobs_data = format_jobs_data(await asyncio.to_thread(app.state.process_manager.get_jobs))
+        await validate_response(request, formatted_jobs_data)
         return JSONResponse(status_code=HTTP_200_OK, content=formatted_jobs_data)
     except Exception as e:  # pylint: disable=W0718
         # Handle exceptions and return an appropriate error message
@@ -504,17 +514,17 @@ async def get_jobs_endpoint(request: Request):
 async def delete_job_endpoint(request: Request, job_id=Annotated[str, Path(..., title="The ID of the job to delete")]):
     """Deletes a specific job from the database."""
     try:
-        job = app.state.process_manager.get_job(job_id)
+        job = await asyncio.to_thread(app.state.process_manager.get_job, job_id)
     # Handle case when job_id is not found
     except JobNotFoundError:  # pylint: disable=W0718
         return JSONResponse(status_code=HTTP_404_NOT_FOUND, content=f"Job with ID {job_id} not found")
 
     auth_validation("dismiss", job["processID"], request=request, staging_process=True)
-    app.state.process_manager.delete_job(job_id)
+    await asyncio.to_thread(app.state.process_manager.delete_job, job_id)
     # Create job response with a status message to confirm the job deletion
     job["message"] = f"Job {job_id} deleted successfully"
     formatted_job_data = format_job_data(job)
-    validate_response(request, formatted_job_data)
+    await validate_response(request, formatted_job_data)
     return JSONResponse(status_code=HTTP_200_OK, content=formatted_job_data)
 
 
@@ -529,12 +539,12 @@ async def get_specific_job_result_endpoint(
     """Get result from a specific job."""
     try:
         # Query the database to find the job by job_id
-        job = app.state.process_manager.get_job(job_id)
+        job = await asyncio.to_thread(app.state.process_manager.get_job, job_id)
     except JobNotFoundError:
         return JSONResponse(status_code=HTTP_404_NOT_FOUND, content=f"Job with ID {job_id} not found")
 
     auth_validation("read", job["processID"], request=request, staging_process=True)
-    validate_response(request, job["status"])
+    await validate_response(request, job["status"])
     return JSONResponse(status_code=HTTP_200_OK, content=job["status"])
 
 

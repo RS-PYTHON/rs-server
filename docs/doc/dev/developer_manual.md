@@ -10,7 +10,7 @@ section of the documentation.
 ```text
 rs-server
 ├── docs/                  # This documentation: Markdown pages (doc/), PlantUML sources (uml/) and images (images/)
-├── resources/             # Development scripts (configuration files synchronisation, dependency updates...)
+├── resources/             # Development scripts (configuration files synchronisation, framework versions...)
 ├── services/
 │   ├── adgs/              # rs-server-adgs (AUXIP instances)
 │   ├── cadip/             # rs-server-cadip (CADIP stations)
@@ -21,7 +21,8 @@ rs-server
 │   ├── prip/              # rs-server-prip (PRIP instances)
 │   └── staging/           # rs-server-staging
 ├── tests/                 # Tests of the station services and of the common package
-├── pyproject.toml         # Poetry project that includes all the services
+├── pyproject.toml         # uv workspace that includes all the services, with the dev dependencies
+├── uv.lock                # Locked versions of all the dependencies of the workspace
 └── CHANGELOG.md
 ```
 
@@ -31,7 +32,8 @@ Each service folder contains:
 - `config/`: its configuration files, e.g. the [STAC mapping](../users/stac-mapping.md) and the
   [virtual collections](../users/external-data-sources.md#collections) of the stations,
 - `tests/`: its tests (for some of them),
-- `pyproject.toml`: its own Poetry project, used to build its wheel package,
+- `pyproject.toml`: its own project (a member of the [uv workspace](https://docs.astral.sh/uv/concepts/projects/workspaces/)),
+  with its dependencies, used to build its wheel package,
 - `.github/Dockerfile`: its Docker image, built by the CI (see [Repositories and CI/CD](https://github.com/RS-PYTHON/rs-documentation/blob/develop/docs/developers/ci-cd.md)).
 
 The `rs_server_common` package contains the code shared by the services:
@@ -46,14 +48,26 @@ The `rs_server_common` package contains the code shared by the services:
 
 ## Set up and test
 
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+
 ```shell
-poetry install --with dev
-poetry run opentelemetry-bootstrap -a install
-poetry run pre-commit install
+# Install all the services and the dev dependencies in .venv/, from uv.lock
+uv sync --all-packages
+uv pip install $(uv run opentelemetry-bootstrap -a requirements)
+uv run pre-commit install
 
 # Run the tests (the catalog tests start a pgstac database with Docker)
-poetry run pytest -m unit
+uv run pytest -m unit
 ```
+
+[BlockBuster](https://github.com/cbornet/blockbuster) is enabled automatically during each test to detect blocking
+calls on asyncio event loops, see [Detect blocking calls with BlockBuster](#detect-blocking-calls-with-blockbuster).
+
+The dependencies of each service are declared in its own `services/<service>/pyproject.toml` file, and the dev
+dependencies in the root `pyproject.toml` file. A single `uv.lock` file contains the versions of all the
+dependencies, used by the CI/CD and by the Docker images. To add or update a dependency, modify the `pyproject.toml`
+file, then run `uv lock` (or e.g. `uv add --package rs-server-common <dependency>`) and commit both files.
+Dependabot updates the dependencies automatically, with a pull request for each update.
 
 The tests of the catalog use [pytest-docker](https://github.com/avast/pytest-docker) to run a
 [pgstac](https://github.com/stac-utils/pgstac) database: Docker must be installed.
@@ -61,6 +75,84 @@ The tests of the catalog use [pytest-docker](https://github.com/avast/pytest-doc
 To run the services with their dependencies (databases, station mockups, Dask, Prefect, Jupyter...), and to test
 your local source code without rebuilding the Docker images, use the
 [local mode](https://github.com/RS-PYTHON/rs-demo/blob/develop/docs/local-mode.md).
+
+## Detect blocking calls with BlockBuster
+
+The services are asynchronous (FastAPI, `async def` endpoints and middlewares, one event loop per process). A
+blocking call made from the event loop (file or network I/O, `time.sleep`, a synchronous database or HTTP client,
+waiting for a thread lock...) freezes **all** the requests of the service until it returns, which can make the health
+probes fail and the pods restart. [BlockBuster](https://github.com/cbornet/blockbuster) detects these calls: it patches
+the blocking functions of the Python standard library (`time.sleep`, `os.*`, `open` and `io` reads and writes,
+`socket`, `ssl`, `sqlite3`, `threading.Lock.acquire`...) and raises a `BlockingError` when one of them is called from
+a thread that runs an event loop. The same calls are allowed from the other threads: in a function run with
+`asyncio.to_thread`, in a synchronous (`def`) endpoint, in a thread pool...
+
+### Where it is enabled
+
+| Where | How | Code |
+|---|---|---|
+| Unit tests | Always: the autouse `blockbuster` fixture (`blockbuster_ctx`) of the `conftest.py` files activates it during each test. | `tests/conftest.py` and `services/*/tests/conftest.py` |
+| Local mode ([rs-demo](https://github.com/RS-PYTHON/rs-demo)) and debug Docker images | `init_blockbuster()` is called from the lifespan of each service (adgs, cadip, prip, catalog, staging, osam). It activates BlockBuster only if **`RSPY_LOCAL_MODE` and `INSTALLED_BLOCKBUSTER` are both true**. | [`runtime_blockbuster.py`](https://github.com/RS-PYTHON/rs-server/blob/develop/services/common/rs_server_common/utils/runtime_blockbuster.py) |
+| Demo tests of the CI | `test-rs-demo.sh` of rs-demo greps the logs of every service and fails if it finds a `BlockingError: Blocking call to ...`, even if all the notebooks succeeded. | [test-rs-demo.sh](https://github.com/RS-PYTHON/rs-demo/blob/develop/test-rs-demo.sh) |
+
+**It is disabled in production.** BlockBuster is a `debug` dependency group of the root `pyproject.toml` (also part of
+`dev`), not a dependency of the services:
+
+- The Dockerfiles install it (and its dependency `forbiddenfruit`) only in the `debug-true` stage, built when
+  `DEBUG_MODE=true`, from the `requirements-debug.txt` file that the CI exports from `uv.lock`
+  (`uv export --only-group debug`, pinned versions and hashes, wheels only). This stage also sets
+  `INSTALLED_BLOCKBUSTER=true`.
+- The CI builds debug images for the branches, but not for the git tags: the release images that are deployed on the
+  clusters don't contain BlockBuster.
+- Even in a debug image, `init_blockbuster()` does nothing if `RSPY_LOCAL_MODE` is false (which is the case on the
+  clusters), and BlockBuster is only imported when it is activated: there is no overhead and no behaviour change.
+
+### The errors
+
+| Error | Meaning | What to do |
+|---|---|---|
+| `blockbuster.BlockingError: Blocking call to <function>`, e.g. `io.TextIOWrapper.read`, `os.stat`, `socket.socket.connect`, `time.sleep`, `threading.Lock.acquire` | The most common error. The traceback shows which of our functions called the blocking function from the event loop. | Fix the code (see below). |
+| `--- Logging error ---` followed by a `BlockingError` traceback and a `Call stack:` section, in the service logs | A `BlockingError` raised inside a logging handler: Python `logging` doesn't raise exceptions from the handlers, it prints them. The service keeps running, but it is still a blocking call. The `Call stack:` shows where the log was emitted. | Fix the log handler or the code that blocks (see the traceback). Flushing stdout and stderr is already allowed. |
+| An unexpected `500` response, a failed job or a failed assertion, without any `BlockingError` in the test output | The `BlockingError` was raised, then caught by an `except Exception` (or by the framework), and replaced by another error. | Look for `BlockingError` in the captured logs and in the `__context__` / `__cause__` of the exception, or temporarily narrow the `except`. |
+| `BlockingError: Blocking call to threading.Lock.acquire` in an `async def` **test** that calls the `TestClient` | The synchronous `TestClient` waits for the response of the application with a thread lock. It is a problem of the test, not of the service. | Use `allow_sync_test_client(checker)` from `rs_server_common.utils.pytest.pytest_blockbuster` in the `blockbuster` fixture (already done in `tests/conftest.py`). |
+| `BlockingError` raised from a background thread that runs its own event loop (Dask `LocalCluster`, `dask-gateway`, `distributed.Client`, `asyncpg`...) | The blocking call is in a dependency, in an event loop that is not the one of the service. | Run the call in a thread if it is ours, otherwise allow it (see below) or call `blockbuster.deactivate()` in the test. |
+| `KeyError: 'xxx'` from `checker.functions["xxx"]` | The name of the function given to BlockBuster doesn't exist. See the `checker.functions` keys. | Use the exact name, e.g. `io.TextIOWrapper.read`. |
+
+### How to fix a blocking call
+
+The usual fix is to run the blocking function in a thread, to keep the event loop free:
+
+```python
+import asyncio
+
+async def authenticate(...):
+    # Before: BlockingError: Blocking call to socket.socket.connect (synchronous HTTP requests to keycloak)
+    # kc_info = oauth2.KCUTIL.get_user_info(userinfo.get("sub"))
+
+    # After
+    kc_info = await asyncio.to_thread(oauth2.KCUTIL.get_user_info, userinfo.get("sub"))
+```
+
+The other solutions are:
+
+- use an asynchronous library (`httpx.AsyncClient`, `aiofiles`...) instead of a synchronous one,
+- declare the endpoint with `def` instead of `async def` if it doesn't need `await`: FastAPI runs it in a thread pool,
+- for a result computed once and cached (e.g. a configuration file read at the first request with `lru_cache`), read it
+  in a thread, or at startup.
+
+If the call cannot be fixed and is harmless (called once per process, in a dependency...), allow it explicitly for the
+function that does it, with a comment that explains why. It is done in `allow_runtime_blocking_calls` (services and
+tests) or `allow_lazy_conf_reads` (also used by the tests, because the caches are cleared after each test) of
+[`runtime_blockbuster.py`](https://github.com/RS-PYTHON/rs-server/blob/develop/services/common/rs_server_common/utils/runtime_blockbuster.py):
+
+```python
+# asyncpg checks synchronously if the SSL files exist when it builds the connection parameters.
+checker.functions["os.stat"].can_block_in("asyncpg/connect_utils.py", "_parse_connect_arguments")
+```
+
+To find which blocking calls a change introduces, run the unit tests (`uv run pytest -m unit`), then the demo tests in
+[local mode](https://github.com/RS-PYTHON/rs-demo/blob/develop/docs/local-mode.md) and search the logs of the services
+for `BlockingError`.
 
 ## Configuration files
 

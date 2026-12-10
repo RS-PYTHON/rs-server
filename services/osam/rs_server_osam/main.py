@@ -50,6 +50,7 @@ from rs_server_common.middlewares import (
 )
 from rs_server_common.utils import init_opentelemetry
 from rs_server_common.utils.logging import Logging
+from rs_server_common.utils.runtime_blockbuster import init_blockbuster
 from rs_server_osam.tasks import (
     apply_user_access_policy,
     build_s3_rights,
@@ -132,6 +133,7 @@ logger.setLevel(logging.DEBUG)
 @asynccontextmanager
 async def app_lifespan(fastapi_app: FastAPI):
     """Lifespann app to be implemented with start up / stop logic"""
+    init_blockbuster()
 
     logger.info("Starting up the application...")
     fastapi_app.state.shutdown_event = threading.Event()
@@ -273,8 +275,9 @@ def __get_user_rights(user):
                 app.state.users_info = build_users_data_map()
 
     if user not in app.state.users_info:
+        logger.error(f"User '{user}' not found in the Keycloak users read during the last synchronization")
         return None
-    logger.debug(f"Building the rights for user {user}")
+    logger.info(f"Building the rights for user {user}")
     s3_rights = build_s3_rights(user, app.state.users_info[user])
     return update_s3_rights_lists(s3_rights)
 
@@ -309,15 +312,17 @@ async def update_obs_user_rights(request: Request, user: str):
     # Check that the user has the right role for this endpoint
     auth_validation(request)
 
-    logger.debug("Endpoint for applying the user access policy")
-    current_rights = __get_user_rights(user)
+    logger.info(f"Endpoint for applying the user access policy of user {user}")
+    # It may fetch all the keycloak users and wait for a thread lock: don't block the event loop
+    current_rights = await asyncio.to_thread(__get_user_rights, user)
     if not current_rights:
         raise HTTPException(
             HTTP_404_NOT_FOUND,
             f"User '{user}' does not exist in keycloak. Try to call '/storage/accounts/update' first.",
         )
     status_code = HTTP_200_OK
-    result, msg = apply_user_access_policy(user, json.dumps(current_rights))
+    # It sends blocking http requests to OVH
+    result, msg = await asyncio.to_thread(apply_user_access_policy, user, json.dumps(current_rights))
     if not result:
         status_code = HTTP_400_BAD_REQUEST
     return JSONResponse(status_code=status_code, content=msg)
@@ -351,7 +356,8 @@ async def get_obs_user_rights(request: Request, user: str):
     auth_validation(request)
 
     logger.debug("Endpoint for getting the user rights")
-    output = __get_user_rights(user)
+    # It may fetch all the keycloak users and wait for a thread lock: don't block the event loop
+    output = await asyncio.to_thread(__get_user_rights, user)
     if not output:
         raise HTTPException(
             HTTP_404_NOT_FOUND,
@@ -387,7 +393,8 @@ async def get_your_s3_credentials(request: Request) -> dict:
             detail="Authorization information is missing",
         ) from exc
     logger.info(f"Getting ovh s3 credentials for keycloak user {user_login}")
-    return get_user_s3_credentials(user_login)
+    # It sends blocking http requests to keycloak and OVH
+    return await asyncio.to_thread(get_user_s3_credentials, user_login)
 
 
 # No authentication for this endpoint, and hide it from the swagger.

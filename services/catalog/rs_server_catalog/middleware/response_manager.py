@@ -156,12 +156,16 @@ class CatalogResponseManager:
         self.s3_files_to_be_deleted = s3_files_to_be_deleted or []
 
     @lru_cache
-    def s3_manager(self, request: Request):
+    def _s3_manager(self, request: Request):
         """
         Creates a cached instance of S3Manager for this class instance (self).
         Use S3 object storage credentials of the logged user.
         """
         return S3Manager(authentication.get_s3_credentials(request))
+
+    async def s3_manager(self, request: Request):
+        """Return the cached S3Manager, created in a thread because it may call OSAM to get the S3 credentials."""
+        return await asyncio.to_thread(self._s3_manager, request)
 
     async def manage_responses(
         self,
@@ -207,7 +211,7 @@ class CatalogResponseManager:
             logger.debug("response: %d - %s", streaming_response.status_code, response_content)
             # If pgstac rejected a create/update after files were staged, remove
             # any catalog-bucket objects referenced by that rejected payload.
-            await asyncio.to_thread(self.s3_manager(request).clear_catalog_bucket, response_content)
+            await asyncio.to_thread((await self.s3_manager(request)).clear_catalog_bucket, response_content)
 
             # GET: '/catalog/queryables' when no collections in the catalog
             if (
@@ -385,7 +389,7 @@ class CatalogResponseManager:
             # preserve the original NotFound response.
             logger.info("Generating download redirect for item %s", self.request_ids["item_id"])
             content, code = await asyncio.to_thread(
-                self.s3_manager(request).generate_presigned_url,
+                (await self.s3_manager(request)).generate_presigned_url,
                 content,
                 request.url.path,
             )
@@ -618,7 +622,7 @@ class CatalogResponseManager:
                     response_content["geometry"] = None
                 if response_content.get("bbox") == DEFAULT_BBOX:
                     response_content["bbox"] = None
-                await self.s3_manager(request).delete_s3_files(self.s3_files_to_be_deleted)
+                await (await self.s3_manager(request)).delete_s3_files(self.s3_files_to_be_deleted)
                 self.s3_files_to_be_deleted.clear()
                 response_content = mask_internal_default_geometry_and_bbox(response_content)
                 logger.debug("Masked internal default geometry/bbox for item response")

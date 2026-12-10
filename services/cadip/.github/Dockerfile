@@ -18,9 +18,10 @@
 #
 
 ARG PYTHON_VERSION=3.13.18
+ARG DEBUG_MODE=false
 
 # Don't use alpine, it's too different from the build stage.
-FROM ghcr.io/rs-python/python:${PYTHON_VERSION}-slim-bookworm
+FROM ghcr.io/rs-python/python:${PYTHON_VERSION}-slim-bookworm AS runtime
 
 COPY ./layer-cleanup.sh ./restore-apt.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/layer-cleanup.sh /usr/local/bin/restore-apt.sh
@@ -33,16 +34,16 @@ RUN pip install --no-cache-dir --upgrade pip && layer-cleanup.sh
 
 # The CI builds the wheel packages, downloads them into ./whl/, then builds this Dockerfile from ./whl/,
 # so the .whl files are under ./*.whl
-# We copy them into a /tmp directory that we can clean at the end.
-RUN mkdir -p /tmp/whl
-ADD ./*.whl /tmp/whl
+# We copy them into a /tmp directory that we can clean at the end, with the exact dependency versions
+# from the uv.lock file, exported by the CI into constraints.txt
+COPY ./*.whl ./constraints.txt /tmp/whl/
 
 # Install the wheel packages in the right order (dependencies first).
 # This also installs all the sub-dependencies e.g. fastapi etc ...
 # https://home.rs-python.eu/local-pypi is used for additional dependencies, see: https://github.com/RS-PYTHON/local-pypi
-RUN cd /tmp/whl && pip install --no-cache-dir \
+RUN pip install --no-cache-dir --only-binary=:all: -c /tmp/whl/constraints.txt \
     --extra-index-url=https://home.rs-python.eu/local-pypi/ \
-    rs_server_common-*.whl rs_server_cadip-*.whl && \
+    /tmp/whl/rs_server_common-*.whl /tmp/whl/rs_server_cadip-*.whl && \
     layer-cleanup.sh
 
 # Install opentelemetry instrumentation packages for dependencies
@@ -57,8 +58,34 @@ RUN useradd -m $USER
 USER $USER
 WORKDIR /home/$USER
 
-# The CI/CD will replace this tag in debug mode or else remove it
-# [DEBUG_MODE_COMMANDS]
+# Debug image: git clone the repository in the image and reload the service on code changes.
+# This stage is only built if DEBUG_MODE=true, see the final stage.
+FROM runtime AS debug-true
+ARG BRANCH_NAME
+USER root
+COPY ./git_debug_image.sh /usr/local/bin/
+RUN set -e; \
+    chmod u+x /usr/local/bin/git_debug_image.sh; \
+    git_debug_image.sh "$BRANCH_NAME"; \
+    rm -f /usr/local/bin/git_debug_image.sh
+
+# Detect blocking calls in the asyncio event loops, if RSPY_LOCAL_MODE is also true.
+# The versions and hashes of blockbuster (and its dependency forbiddenfruit) are exported from uv.lock by the CI
+# (debug dependency group). Only wheels are installed so that no setup script is executed.
+COPY ./requirements-debug.txt /tmp/requirements-debug.txt
+RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/requirements-debug.txt && \
+    rm -f /tmp/requirements-debug.txt
+ENV INSTALLED_BLOCKBUSTER=true
+
+WORKDIR /home/user/rs-server
+ENV UVICORN_RELOAD=true
+
+# Standard image: nothing to add
+FROM runtime AS debug-false
+
+# Final stage, selected by the DEBUG_MODE build argument. The other stage is not built.
+FROM debug-${DEBUG_MODE}
+ARG USER=user
 
 # Remove custom scripts
 USER root
@@ -67,7 +94,7 @@ USER $USER
 
 ENTRYPOINT [ \
     "python", "-m", "uvicorn", "rs_server_cadip.fastapi.cadip_app:app", \
-    "--host", "0.0.0.0", "--port", "8000", "[DEBUG_MODE_RELOAD]" ]
+    "--host", "0.0.0.0", "--port", "8000" ]
 
 # Set labels based on the Open Containers Initiative (OCI):
 # https://github.com/opencontainers/image-spec/blob/main/annotations.md#pre-defined-annotation-keys

@@ -14,15 +14,10 @@
 
 """Module handling all operations on S3 bucket."""
 
-import hashlib
 import os
 import traceback
-from base64 import b64decode
-from binascii import Error as Base64Error
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from dataclasses import replace
-from functools import partial
 
 import botocore
 from fastapi import HTTPException
@@ -418,9 +413,11 @@ class S3Manager:
 
     def update_assets_checksums(self, content: dict) -> dict:
         """
-        Store each asset checksum as an MD5 multihash.
+        Encode each single-part MD5 ETag as a multihash in the STAC asset.
+        Skips .zarr products as they can't contain an etag.
 
-        Compute MD5 from the object if the storage does not provide it.
+        Missing or non-MD5 ETags are non-fatal: publication can continue because object presence
+        was already checked separately.
         """
         if self.is_catalog_local_mode:
             logger.debug("Skipping checksum update in local catalog mode")
@@ -433,6 +430,10 @@ class S3Manager:
         logger.info("Updating asset checksums for item %s; bucket=%s", content.get("id"), bucket_name)
 
         for asset_name, asset_info in content.get("assets", {}).items():
+            if asset_name.endswith(".zarr"):
+                logger.warning("Asset %s is a .zarr directory; skipping checksum update", asset_name)
+                continue
+
             href = asset_info.get("href")
             if not href:
                 logger.warning("Asset %s has no href; skipping checksum update", asset_name)
@@ -440,48 +441,29 @@ class S3Manager:
 
             key = href.removeprefix(f"s3://{bucket_name}/")
             try:
-                logger.debug("Fetching checksum attributes for asset %s key=%s", asset_name, key)
+                logger.debug("Fetching ETag for asset %s key=%s", asset_name, key)
                 object_attributes = self.s3_handler.get_object_attributes(bucket_name, key)
             except RuntimeError as error:
-                logger.warning("Failed to get checksum attributes for asset %s: %s", asset_name, error)
-                object_attributes = {}
+                logger.warning("Failed to get ETag for asset %s: %s, skipping", asset_name, error)
+                continue
 
-            checksum = object_attributes.get("Checksum", {})
-            md5_digest = None
-
-            if md5_checksum := checksum.get("ChecksumMD5"):
+            # Use the returned ETag from aws as a checksum, which should be MD5. We check its
+            # number of characters as MD5 is 32 characters long, as a simple check.
+            etag = object_attributes.get("ETag")
+            if isinstance(etag, str):
+                etag = etag.strip('"')
                 try:
-                    digest = b64decode(md5_checksum, validate=True)
-                    if len(digest) != 16:
-                        raise ValueError("MD5 digest must be 16 bytes")
-                    md5_digest = digest
-                except (Base64Error, ValueError) as error:
-                    logger.warning("Invalid MD5 checksum for asset %s: %s", asset_name, error)
+                    digest = bytes.fromhex(etag)
+                except ValueError:
+                    digest = b""
 
-            if md5_digest is None:
-                try:
-                    md5 = hashlib.md5(usedforsecurity=False)
-                    self.s3_handler.connect_s3()
-                    s3_object = self.s3_handler.s3_client.get_object(Bucket=bucket_name, Key=key)
-                    with closing(s3_object["Body"]) as body:
-                        for chunk in iter(partial(body.read, 1024 * 1024), b""):
-                            md5.update(chunk)
-                    md5_digest = md5.digest()
-                    logger.debug("Computed MD5 checksum for asset %s from S3 object content", asset_name)
-                except (
-                    botocore.exceptions.BotoCoreError,
-                    botocore.exceptions.ClientError,
-                    OSError,
-                    RuntimeError,
-                ) as error:
-                    logger.exception("Failed to compute MD5 checksum for asset %s", asset_name)
-                    raise HTTPException(
-                        status_code=HTTP_500_INTERNAL_SERVER_ERROR,
-                        detail=f"Failed to compute MD5 checksum for asset {asset_name}",
-                    ) from error
+                # MD5 checksum is 32 characters
+                if len(etag) == 32 and len(digest) == 16:
+                    asset_info["file:checksum"] = multihash.wrap(digest, "md5").hex()
+                    logger.debug("Updated checksum for asset %s using its MD5 ETag", asset_name)
+                    continue
 
-            asset_info["file:checksum"] = multihash.wrap(md5_digest, "md5").hex()
-            logger.debug("Updated checksum for asset %s as MD5 multihash", asset_name)
+            logger.warning("Asset %s has no single-part MD5 ETag; checksum was not updated", asset_name)
 
         return content
 

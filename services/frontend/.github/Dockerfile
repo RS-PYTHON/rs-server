@@ -18,9 +18,10 @@
 #
 
 ARG PYTHON_VERSION=3.13.18
+ARG DEBUG_MODE=false
 
 # Build stage for multi stage build.
-FROM ghcr.io/rs-python/python:${PYTHON_VERSION}-slim-bookworm
+FROM ghcr.io/rs-python/python:${PYTHON_VERSION}-slim-bookworm AS runtime
 
 COPY ./layer-cleanup.sh ./restore-apt.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/layer-cleanup.sh /usr/local/bin/restore-apt.sh
@@ -33,13 +34,15 @@ RUN pip install --no-cache-dir --upgrade pip && layer-cleanup.sh
 
 # The CI builds the wheel packages, downloads them into ./whl/, then builds this Dockerfile from ./whl/,
 # so the .whl files are under ./*.whl
-# We copy them into a /tmp directory that we can clean at the end.
-RUN mkdir -p /tmp/whl
-ADD ./*.whl /tmp/whl
+# We copy them into a /tmp directory that we can clean at the end, with the exact dependency versions
+# from the uv.lock file, exported by the CI into constraints.txt
+COPY ./*.whl ./constraints.txt /tmp/whl/
 
 # Install the wheel packages in the right order (dependencies first).
 # This also installs all the sub-dependencies e.g. fastapi etc ...
-RUN cd /tmp/whl && pip install --no-cache-dir rs_server_frontend-*.whl && layer-cleanup.sh
+RUN pip install --no-cache-dir --only-binary=:all: -c /tmp/whl/constraints.txt \
+    /tmp/whl/rs_server_frontend-*.whl && \
+    layer-cleanup.sh
 
 # Set env var to the aggregated openapi.json released in the .whl package
 RUN ln -sf /usr/local/lib/python3.* /usr/local/lib/python3
@@ -60,15 +63,32 @@ RUN useradd -m $USER
 USER $USER
 WORKDIR /home/$USER
 
-# The CI/CD will replace this tag in debug mode or else remove it
-# [DEBUG_MODE_COMMANDS]
+# Debug image: git clone the repository in the image and reload the service on code changes.
+# This stage is only built if DEBUG_MODE=true, see the final stage.
+FROM runtime AS debug-true
+ARG BRANCH_NAME
+USER root
+COPY ./git_debug_image.sh /usr/local/bin/
+RUN set -e; \
+    chmod u+x /usr/local/bin/git_debug_image.sh; \
+    git_debug_image.sh "$BRANCH_NAME"; \
+    rm -f /usr/local/bin/git_debug_image.sh
+WORKDIR /home/user/rs-server
+ENV UVICORN_RELOAD=true
+
+# Standard image: nothing to add
+FROM runtime AS debug-false
+
+# Final stage, selected by the DEBUG_MODE build argument. The other stage is not built.
+FROM debug-${DEBUG_MODE}
+ARG USER=user
 
 # Remove custom scripts
 USER root
 RUN rm -f /usr/local/bin/layer-cleanup.sh /usr/local/bin/restore-apt.sh
 USER $USER
 
-ENTRYPOINT [ "/bin/bash", "-c", "set -x; /scripts/entrypoint_frontend.sh [DEBUG_MODE_RELOAD_FRONTEND]" ]
+ENTRYPOINT [ "/bin/bash", "-c", "set -x; /scripts/entrypoint_frontend.sh" ]
 
 # Set labels based on the Open Containers Initiative (OCI):
 # https://github.com/opencontainers/image-spec/blob/main/annotations.md#pre-defined-annotation-keys

@@ -202,6 +202,7 @@ class Staging(
         self.assets_info: list[AssetInfo] = []
         self.named_assets: bool = False
         self.cluster = cluster
+        self.gateway: Gateway | None = None
         self.station_token_list = station_token_list
         self.station_token_list_lock = station_token_list_lock
         self.logger.info(
@@ -383,7 +384,8 @@ class Staging(
         """
         self.logger.info("Starting staging execution for job %s", self.job_id)
         self.logger.debug("Raw execute input for job %s: %s", self.job_id, data)
-        resolved_items = self._resolve_items_from_link(data)
+        # The input link is read with a blocking http request, and the job status is saved in the database
+        resolved_items = await asyncio.to_thread(self._resolve_items_from_link, data)
         if resolved_items is None and "href" in data.get("items", {}):
             self.logger.info("Stopping staging job %s after input link resolution failure", self.job_id)
             return self._get_execute_result()
@@ -394,7 +396,7 @@ class Staging(
         item_value = data.get("items", {}).get("value")
         if not item_value:
             self.logger.info("Staging job %s received no valid items", self.job_id)
-            return self.log_job_execution(
+            return await self.alog_job_execution(
                 JobStatus.successful,
                 0,
                 "No valid items were provided in the input for staging",
@@ -403,7 +405,7 @@ class Staging(
         item_collection = self._parse_item_collection(item_value)
         if not item_collection:
             self.logger.error("Staging job %s received invalid input type", self.job_id)
-            return self.log_job_execution(
+            return await self.alog_job_execution(
                 JobStatus.failed,
                 0,
                 "Invalid input type: must be Feature or FeatureCollection",
@@ -419,7 +421,11 @@ class Staging(
             catalog_collection,
             self.staging_user,
         )
-        if not self._filter_features_with_assets(item_collection, data.get("asset_names", None)):
+        if not await asyncio.to_thread(
+            self._filter_features_with_assets,
+            item_collection,
+            data.get("asset_names", None),
+        ):
             return self._get_execute_result()
 
         self.logger.info(
@@ -429,13 +435,11 @@ class Staging(
             len(item_collection.features),
         )
         if not await self.check_catalog(catalog_collection, item_collection.features):
-            return self.log_job_execution(
-                JobStatus.failed,
-                0,
-                f"Failed to start the staging process. Checking the collection '{catalog_collection}' failed !",
-            )
+            # check_catalog has already failed the job with the detailed reason: don't overwrite it
+            self.logger.info("Stopping staging job %s after catalog check failure", self.job_id)
+            return self._get_execute_result()
 
-        self.log_job_execution(JobStatus.running, 0, "Successfully searched catalog")
+        await self.alog_job_execution(JobStatus.running, 0, "Successfully searched catalog")
 
         loop = asyncio.get_event_loop()
         if loop.is_running():
@@ -480,6 +484,10 @@ class Staging(
         }
         self.logger.debug("Creating job execution record for %s: %s", self.job_id, job_metadata)
         self.db_process_manager.add_job(job_metadata)
+
+    async def alog_job_execution(self, *args, **kwargs) -> tuple[str, dict]:
+        """Call `log_job_execution` in a thread, to not block the event loop with the database update."""
+        return await asyncio.to_thread(self.log_job_execution, *args, **kwargs)
 
     def log_job_execution(
         self,
@@ -617,6 +625,12 @@ class Staging(
                 return False
 
             response.raise_for_status()
+            self.log_job_execution(
+                JobStatus.failed,
+                0,
+                f"Failed to check catalog collection '{catalog_collection}': "
+                f"unexpected HTTP status {response.status_code}",
+            )
 
         except (RequestException, JSONDecodeError, RuntimeError) as exc:
             # If anything fails, log failure and exit.
@@ -629,7 +643,7 @@ class Staging(
             self.log_job_execution(
                 JobStatus.failed,
                 0,
-                f"Failed to check catalog collection: {_describe_exception(exc)}",
+                f"Failed to check catalog collection '{catalog_collection}': {_describe_exception(exc)}",
             )
         return False
 
@@ -685,6 +699,11 @@ class Staging(
             self.logger.debug("Catalog search response for job %s: %s", self.job_id, item_collection)
             if not item_collection.get("type") or item_collection.get("type") != "FeatureCollection":
                 self.logger.error("Failed to search catalog, no expected response received")
+                await self.alog_job_execution(
+                    JobStatus.failed,
+                    0,
+                    "Failed to search catalog: the response is not a FeatureCollection",
+                )
                 return False
             # for debugging only
             for item in item_collection.get("features"):
@@ -718,7 +737,7 @@ class Staging(
             return True
         except (httpx.HTTPError, RequestException, JSONDecodeError, RuntimeError) as exc:
             self.logger.exception("Catalog search failed for job %s: %s", self.job_id, _describe_exception(exc))
-            self.log_job_execution(JobStatus.failed, 0, f"Failed to search catalog: {_describe_exception(exc)}")
+            await self.alog_job_execution(JobStatus.failed, 0, f"Failed to search catalog: {_describe_exception(exc)}")
             return False
 
     def create_streaming_list(self, features: list[Feature], catalog_response: dict):
@@ -1397,6 +1416,7 @@ class Staging(
                     raise IndexError(f"Dask cluster with 'cluster_name'={cluster_name!r} was not found.")
 
                 self.cluster = gateway.connect(cluster_id)
+                self.gateway = gateway  # to close it at the end of the job
                 self.logger.info(f"Successfully connected to the {cluster_name} dask cluster")
 
             except KeyError as e:
@@ -1453,6 +1473,29 @@ class Staging(
         self.logger.debug(f"Dask Client: {client} | Cluster dashboard: {self.cluster.dashboard_link}")
 
         return client
+
+    def close_dask_connection(self, dask_client: Client) -> None:
+        """
+        Close the Dask client and, if this job connected to a Dask Gateway cluster, its cluster and gateway objects.
+
+        The gateway is closed explicitly because else it is closed by its destructor when the garbage collector
+        frees it, from any thread, even from the event loop thread where it blocks until its session is closed.
+        A cluster created at application startup (LocalCluster) is shared, so it is not closed here.
+
+        This function is blocking, call it from a worker thread.
+        """
+        dask_client.close()
+        if self.gateway is None:
+            return
+        try:
+            # Only clean up the local state, do not shut down the cluster, it is shared by the other jobs
+            self.cluster.close(shutdown=False)
+            self.gateway.close()
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            self.logger.warning("Failed to close the Dask Gateway connection for job %s: %s", self.job_id, e)
+        finally:
+            self.cluster = None
+            self.gateway = None
 
     def load_and_validate_external_auth_config(self, domain: str) -> ExternalAuthenticationConfig:
         """Load the external auth config for this domain and validates the authorization
@@ -1567,14 +1610,20 @@ class Staging(
                     getattr(feature, "id", ""),
                     asset_count,
                 )
-                new_assets_info = prepare_streaming_tasks(
+                # The storage configuration is read from OSAM with a blocking http request
+                new_assets_info = await asyncio.to_thread(
+                    prepare_streaming_tasks,
                     catalog_collection,
                     feature,
                     self.staging_user,
                     self.named_assets,
                 )
                 if new_assets_info is None:
-                    return self.log_job_execution(JobStatus.failed, 0, "Unable to create tasks for the Dask cluster")
+                    return await self.alog_job_execution(
+                        JobStatus.failed,
+                        0,
+                        "Unable to create tasks for the Dask cluster",
+                    )
                 self.assets_info += new_assets_info
                 self.logger.debug(
                     "Prepared %d streaming task(s) for job %s feature %s",
@@ -1584,11 +1633,11 @@ class Staging(
                 )
         except Exception as e:  # pylint: disable=broad-exception-caught
             self.logger.exception("Failed to prepare streaming tasks for job %s: %s", self.job_id, e)
-            return self.log_job_execution(JobStatus.failed, 0, f"Error when preparing streaming tasks: {e}")
+            return await self.alog_job_execution(JobStatus.failed, 0, f"Error when preparing streaming tasks: {e}")
 
         if not self.assets_info:
             self.logger.info("There are no assets to stage. Exiting....")
-            return self.log_job_execution(JobStatus.successful, 100, "Finished without processing any tasks")
+            return await self.alog_job_execution(JobStatus.successful, 100, "Finished without processing any tasks")
 
         # Step 2: Determine which external domains require station tokens.
         # External S3 assets already carry S3 credentials from config, so they do
@@ -1605,10 +1654,11 @@ class Staging(
         # Step 3: Connect to Dask before retrieving station tokens. This avoids
         # unnecessary external-auth calls if the execution backend is unavailable.
         try:
-            dask_client = self.dask_cluster_connect()
+            # Connecting to the dask gateway is a blocking network operation
+            dask_client = await asyncio.to_thread(self.dask_cluster_connect)
         except RuntimeError as run_time_error:
             self.logger.error("Failed to start the staging process")
-            return self.log_job_execution(JobStatus.failed, 0, str(run_time_error))
+            return await self.alog_job_execution(JobStatus.failed, 0, str(run_time_error))
 
         refresh_tokens: dict[str, RefreshTokenData] = {}
         # Step 4: Retrieve station tokens only for domains that require them.
@@ -1616,9 +1666,10 @@ class Staging(
             for domain in domains:
                 self.logger.debug("Preparing authentication for job %s domain %s", self.job_id, domain)
                 if domain not in ("s3", "FTP"):
-                    external_auth_config = self.load_and_validate_external_auth_config(domain)
+                    external_auth_config = await asyncio.to_thread(self.load_and_validate_external_auth_config, domain)
                     if external_auth_config.auth_type:
-                        refresh_tokens[domain] = self.get_refresh_token(external_auth_config)
+                        # Requesting a station token is a blocking http request
+                        refresh_tokens[domain] = await asyncio.to_thread(self.get_refresh_token, external_auth_config)
                 elif domain == "FTP" and not LOCAL_MODE:
                     self.logger.info("Staging from FTP server, no token retrieval needed")
                     # FTP staging does not use bearer tokens, but in cluster mode
@@ -1639,17 +1690,20 @@ class Staging(
                         )
         except RuntimeError as rte:
             self.logger.error(f"Failed to start the staging process: {rte}")
-            return self.log_job_execution(JobStatus.failed, 0, f"Loading station token service failed: {rte}")
+            await asyncio.to_thread(self.close_dask_connection, dask_client)
+            return await self.alog_job_execution(JobStatus.failed, 0, f"Loading station token service failed: {rte}")
 
         # Resolve every source size before submission so progress can use a byte-weighted job total.
         try:
-            self.resolve_asset_sizes(refresh_tokens)
+            # It sends a blocking http request for each asset
+            await asyncio.to_thread(self.resolve_asset_sizes, refresh_tokens)
         except RuntimeError as rte:
             self.logger.error(f"Failed to start the staging process: {rte}")
             self.unsubscribe_refresh_tokens(refresh_tokens)
-            return self.log_job_execution(JobStatus.failed, 0, f"Resolving source asset sizes failed: {rte}")
+            await asyncio.to_thread(self.close_dask_connection, dask_client)
+            return await self.alog_job_execution(JobStatus.failed, 0, f"Resolving source asset sizes failed: {rte}")
 
-        self.log_job_execution(JobStatus.running, 0, "Sending tasks to the dask cluster")
+        await self.alog_job_execution(JobStatus.running, 0, "Sending tasks to the dask cluster")
 
         # Step 5: Manage Dask callbacks in a worker thread so the FastAPI event
         # loop remains responsive while `as_completed` waits for task results.
@@ -1667,11 +1721,11 @@ class Staging(
                 )
         except Exception as e:  # pylint: disable=broad-exception-caught
             self.logger.exception("Task monitoring thread failed for job %s: %s", self.job_id, e)
-            self.log_job_execution(JobStatus.failed, 0, f"Error from tasks monitoring thread: {e}")
+            await self.alog_job_execution(JobStatus.failed, 0, f"Error from tasks monitoring thread: {e}")
 
         # cleanup by disconnecting the dask client
         self.assets_info = []
-        dask_client.close()
+        await asyncio.to_thread(self.close_dask_connection, dask_client)
         self.logger.info("Finished staging workflow for job %s with status %s", self.job_id, self.status.value)
 
         return self._get_execute_result()

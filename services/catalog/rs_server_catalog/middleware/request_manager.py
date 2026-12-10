@@ -14,6 +14,7 @@
 
 """Module to process the Requests sent by users to the Catalog before routing them to stac-fastapi."""
 
+import asyncio
 import copy
 import getpass
 import json
@@ -119,10 +120,7 @@ def parse_filter_to_json(raw_filter: Any, filter_lang: str) -> dict | None:
         except Exception as exc:  # pylint: disable=broad-exception-caught
             raise HTTPException(
                 status_code=HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Invalid filter format for externalIds search: "
-                    f"raw_filter={raw_filter!r}, filter_lang={filter_lang!r}"
-                ),
+                detail=("Invalid filter format: " f"raw_filter={raw_filter!r}, filter_lang={filter_lang!r}"),
             ) from exc
     return None
 
@@ -132,6 +130,67 @@ def combine_filters(existing: dict | None, extra: dict) -> dict:
     if existing is None:
         return extra
     return {"op": "and", "args": [existing, extra]}
+
+
+def escape_like_literal(value: str) -> str:
+    """Escape SQL LIKE wildcards (\\, %, _) so a string is matched literally."""
+    # Escape backslash first so the backslashes added for '%' and '_' are not escaped again.
+    # Sentinel product IDs contain underscores, which SQL LIKE would otherwise treat as wildcards.
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def parse_search_ids(raw_ids: Any) -> list[str] | None:
+    """
+    Parse the `ids` search parameter from a GET query string or POST JSON list.
+
+    Returns None when `ids` is absent, empty, or not a valid string/list of strings
+    so downstream stac-fastapi validation remains unchanged.
+    """
+    if isinstance(raw_ids, str):
+        # GET /search passes ids as a comma-separated string.
+        parsed = [item_id for item_id in raw_ids.split(",") if item_id]
+    elif isinstance(raw_ids, list) and all(isinstance(item_id, str) for item_id in raw_ids):
+        # POST /search passes ids as a JSON list of strings.
+        parsed = [item_id for item_id in raw_ids if item_id]
+    else:
+        return None
+    if not parsed:
+        return None
+    # Deduplicate while preserving the caller's order.
+    return list(dict.fromkeys(parsed))
+
+
+def translate_ids_search(raw_filter: Any, filter_lang: str, raw_ids: Any) -> dict | None:
+    """
+    Translate the `ids` search parameter into a CQL2-JSON filter matching either the exact id
+    or the id followed by a dot-prefixed extension (e.g. `id = 'X' OR id LIKE 'X.%'`).
+
+    Args:
+        raw_filter: the CQL2 filter of the search, if any.
+        filter_lang (str): the language of the filter.
+        raw_ids: the value of the `ids` search parameter, if any.
+
+    Returns:
+        dict | None: the new CQL2-JSON filter, or None if `ids` should not be translated.
+    """
+    item_ids = parse_search_ids(raw_ids)
+    if not item_ids:
+        return None
+
+    # Match either the exact item ID or the ID with any dot-prefixed extension (e.g. .zarr, .SAFE)
+    # without matching unrelated sibling prefixes such as '<id>_extra'.
+    conditions: list[dict[str, Any]] = []
+    for item_id in item_ids:
+        escaped = escape_like_literal(item_id)
+        conditions.append({"op": "=", "args": [{"property": "id"}, item_id]})
+        conditions.append({"op": "like", "args": [{"property": "id"}, f"{escaped}.%"]})
+
+    ids_filter: dict[str, Any] = {"op": "or", "args": conditions}
+    existing_filter = parse_filter_to_json(raw_filter, filter_lang)
+    translated = combine_filters(existing_filter, ids_filter)
+    logger.info("Translated ids in catalog search for %d id(s)", len(item_ids))
+    logger.debug("Translated catalog ids search filter: %s", translated)
+    return translated
 
 
 def translate_external_ids_search(raw_filter: Any, filter_lang: str, raw_external_ids: Any) -> dict | None:
@@ -179,12 +238,16 @@ class CatalogRequestManager:
         self.s3_files_to_be_deleted: list = []
 
     @lru_cache
-    def s3_manager(self, request: Request):
+    def _s3_manager(self, request: Request):
         """
         Creates a cached instance of S3Manager for this class instance (self).
         Use S3 object storage credentials of the logged user.
         """
         return S3Manager(authentication.get_s3_credentials(request))
+
+    async def s3_manager(self, request: Request):
+        """Return the cached S3Manager, created in a thread because it may call OSAM to get the S3 credentials."""
+        return await asyncio.to_thread(self._s3_manager, request)
 
     def _override_request_body(self, request: Request, content: Any) -> Request:
         """
@@ -508,7 +571,8 @@ field is not permitted also."
 
                 # try to get the item if it is already part from the collection
                 item = await self._get_item_from_collection(request)
-                content = self.s3_manager(request).update_stac_item_publication(
+                content = await asyncio.to_thread(
+                    (await self.s3_manager(request)).update_stac_item_publication,
                     content,
                     request,
                     self.request_ids,
@@ -524,7 +588,10 @@ field is not permitted also."
                 # Keep ESA behavior (accept null geometry+bbox) while ensuring pgstac persistence compatibility.
                 content = enforce_pgstac_defaults_for_null_geometry(content)
 
-                if not self.s3_manager(request).check_if_item_can_be_published(content):
+                if not await asyncio.to_thread(
+                    (await self.s3_manager(request)).check_if_item_can_be_published,
+                    content,
+                ):
                     logger.debug("The item cannot be published because some of its assets are not yet available in S3")
                     raise HTTPException(
                         status_code=HTTP_400_BAD_REQUEST,
@@ -532,7 +599,7 @@ field is not permitted also."
                     )
                 logger.debug("All assets of the item are available in S3, the item can be published or updated")
                 logger.info("All assets are available for catalog item %s", content.get("id"))
-                content = self.s3_manager(request).update_assets_checksums(content)
+                content = await asyncio.to_thread((await self.s3_manager(request)).update_assets_checksums, content)
                 if content:
                     if request.method == "POST":
                         # Add UUID to the item's properties
@@ -546,7 +613,8 @@ field is not permitted also."
                         content["properties"]["externalIds"].append(StacManager.generate_uuid_for_stac_asset())
                         # Set timestamps for the new item
                         content = timestamps_extension.set_timestamps_for_creation(content)
-                        content = timestamps_extension.set_timestamps_for_insertion(content)
+                        # It reads the storage configuration from OSAM: don't block the event loop
+                        content = await asyncio.to_thread(timestamps_extension.set_timestamps_for_insertion, content)
                         logger.debug("Set creation/insertion timestamps for item %s", content.get("id"))
                     else:  # PUT
                         published = ""
@@ -558,7 +626,9 @@ field is not permitted also."
                                 status_code=HTTP_400_BAD_REQUEST,
                                 detail=f"Item {content['id']} not found.",
                             )
-                        content = timestamps_extension.set_timestamps_for_update(
+                        # It reads the storage configuration from OSAM: don't block the event loop
+                        content = await asyncio.to_thread(
+                            timestamps_extension.set_timestamps_for_update,
                             content,
                             original_published=published,
                         )
@@ -663,7 +733,7 @@ collection owned by the '{self.request_ids['owner_id']}' user",
                     attempt,
                     max_attempts,
                 )
-                await self.s3_manager(request).delete_s3_files(self.s3_files_to_be_deleted)
+                await (await self.s3_manager(request)).delete_s3_files(self.s3_files_to_be_deleted)
                 break
             except RuntimeError as exc:
                 if attempt >= max_attempts:
@@ -769,6 +839,20 @@ collection owned by the '{self.request_ids['owner_id']}' user",
                 content.pop("filter", None)
                 # The "filter-lang" field has to be placed BEFORE the filter.
                 content = {**content, "filter-lang": "cql2-json", "filter": external_ids_filter}
+
+            # Translate `ids` after `externalIds` so both combine via AND into one CQL2-JSON filter.
+            ids_filter = translate_ids_search(
+                content.get("filter"),
+                content.get("filter-lang", "cql2-json"),
+                content.get("ids"),
+            )
+            if ids_filter is not None:
+                content.pop("ids", None)
+                content.pop("filter-lang", None)
+                content.pop("filter", None)
+                # The "filter-lang" field has to be placed BEFORE the filter.
+                content = {**content, "filter-lang": "cql2-json", "filter": ids_filter}
+
             if content != original_content:
                 request = self._override_request_body(request, content)
 
@@ -826,6 +910,18 @@ collection owned by the '{self.request_ids['owner_id']}' user",
             if external_ids_filter is not None:
                 query_params_dict["filter"] = json.dumps(external_ids_filter)
                 query_params_dict["filter-lang"] = "cql2-json"
+
+            # Translate `ids` after `externalIds` so both combine via AND into one CQL2-JSON filter.
+            ids_filter = translate_ids_search(
+                query_params_dict.get("filter"),
+                query_params_dict.get("filter-lang", "cql2-text"),
+                query_params_dict.get("ids"),
+            )
+            if ids_filter is not None:
+                query_params_dict.pop("ids", None)
+                query_params_dict["filter"] = json.dumps(ids_filter)
+                query_params_dict["filter-lang"] = "cql2-json"
+
             if query_params_dict != original_query_params:
                 request = self._override_request_query_string(request, query_params_dict)
 
@@ -921,7 +1017,11 @@ collection owned by the '{self.request_ids['owner_id']}' user",
 
             if is_item and isinstance(content.get("assets"), dict):
                 # Validate and enrich only assets explicitly present in this PATCH.
-                content["assets"] = self.s3_manager(request).update_patch_assets(item, content["assets"])
+                content["assets"] = await asyncio.to_thread(
+                    (await self.s3_manager(request)).update_patch_assets,
+                    item,
+                    content["assets"],
+                )
 
             # Keep the existing UUID when externalIds are patched.
             if is_item and "properties" in content and "externalIds" in content["properties"]:
