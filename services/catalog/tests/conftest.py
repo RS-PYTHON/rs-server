@@ -332,7 +332,7 @@ def a_correct_feature_fixture() -> dict:
             "orientation": "nadir",
         },
         "stac_extensions": [
-            "https://stac-extensions.github.io/eopf/v1.0.0/schema.json",
+            "https://cs-si.github.io/eopf-stac-extension/v1.2.0/schema.json",
             "https://stac-extensions.github.io/eo/v1.1.0/schema.json",
             "https://stac-extensions.github.io/sat/v1.2.0/schema.json",
             "https://stac-extensions.github.io/view/v1.1.0/schema.json",
@@ -371,7 +371,7 @@ def a_incorrect_feature_fixture() -> dict:
         "other_metadata": {},
         "properties": {},
         "stac_extensions": [
-            "https://stac-extensions.github.io/eopf/v1.0.0/schema.json",
+            "https://cs-si.github.io/eopf-stac-extension/v1.2.0/schema.json",
             "https://stac-extensions.github.io/eo/v1.1.0/schema.json",
             "https://stac-extensions.github.io/sat/v1.2.0/schema.json",
             "https://stac-extensions.github.io/view/v1.1.0/schema.json",
