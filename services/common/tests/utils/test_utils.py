@@ -438,7 +438,7 @@ def test_stac_to_odata_single_asset():
         "OriginDate": "2025-01-01T10:00:00Z",
         "PublicationDate": "2025-01-02T10:00:00Z",
         "EvictionDate": "2026-01-01T00:00:00Z",
-        "GeoFootPrint": {"type": "Point", "coordinates": [2.0, 48.0]},
+        "GeoFootprint": {"type": "Point", "coordinates": [2.0, 48.0]},
         "ContentDate": {
             "Start": "2025-01-01T09:00:00Z",
             "End": "2025-01-01T09:00:00Z",

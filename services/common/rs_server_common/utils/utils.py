@@ -623,7 +623,7 @@ def stac_to_odata(stac_params: dict) -> list[dict]:
                 "OriginDate": prop.get("eopf:origin_datetime"),
                 "PublicationDate": prop.get("published"),
                 "EvictionDate": prop.get("eviction_datetime"),
-                "GeoFootPrint": feature["geometry"],
+                "GeoFootprint": feature["geometry"],
                 "ContentDate": {
                     "Start": prop.get("start_datetime"),
                     "End": prop.get("start_datetime"),
