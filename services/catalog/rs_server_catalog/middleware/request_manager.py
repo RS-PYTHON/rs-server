@@ -64,7 +64,6 @@ from starlette.responses import JSONResponse, Response
 from starlette.status import (
     HTTP_400_BAD_REQUEST,
     HTTP_401_UNAUTHORIZED,
-    HTTP_403_FORBIDDEN,
     HTTP_404_NOT_FOUND,
     HTTP_500_INTERNAL_SERVER_ERROR,
 )
@@ -562,7 +561,7 @@ field is not permitted also."
                 product_type = properties.get("product:type") if isinstance(properties, dict) else None
                 if not isinstance(product_type, str) or not product_type.strip():
                     raise HTTPException(
-                        status_code=HTTP_403_FORBIDDEN,
+                        status_code=HTTP_400_BAD_REQUEST,
                         detail=(
                             "Cannot create or update item: "
                             "'product:type' must be a non-empty string in 'properties'."

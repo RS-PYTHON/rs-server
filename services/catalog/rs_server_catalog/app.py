@@ -88,6 +88,13 @@ def add_parameter_owner_id(parameters: list[dict]) -> list[dict]:
 
 app: FastAPI = api.app
 
+# Expose the transaction permission header through the existing CORS middleware.
+for middleware in app.user_middleware:
+    if middleware.cls is CORSMiddleware:
+        middleware.kwargs["expose_headers"] = list(
+            dict.fromkeys([*middleware.kwargs.get("expose_headers", []), "Allow"]),
+        )
+
 # Add middlewares. When sending a request, the middleware order must be:
 # Health -> CORS -> HandleExceptions -> Session -> Authentication -> [any other middlewares ...] -> Catalog
 # Then after processing the request, the response is sent in the opposite order:
