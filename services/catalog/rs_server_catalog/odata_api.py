@@ -46,6 +46,10 @@ ORDERBY_PROPERTIES = {
     "ContentDate/End": "properties.end_datetime",
 }
 
+# Items fetched per search; without it stac-fastapi defaults to 10, silently truncating results.
+# Bad workaround, will change when dealing with odata response pagination
+ODATA_SEARCH_LIMIT = 1000
+
 
 class ODataQuery(BaseModel):
     """OData query options, accepting both prefixed and unprefixed names."""
@@ -171,6 +175,7 @@ async def search_products(
             filter_expr=prepared_request.query_params.get("filter"),
             filter_lang=prepared_request.query_params.get("filter-lang"),
             sortby=sortby,  # type: ignore[arg-type]
+            limit=ODATA_SEARCH_LIMIT,
         )
         return StreamingResponse(iter([json.dumps(results)]), media_type="application/geo+json")
 

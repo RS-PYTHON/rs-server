@@ -393,7 +393,7 @@ class TestCatalogSearchEndpointWithTemporalFilters:
         response = client.get("/catalog/odata/v1/Products", params={"$orderby": orderby})
         assert response.status_code == fastapi.status.HTTP_200_OK
         names = [product["Name"] for product in response.json()]
-        assert len(names) == 4
+        assert len(names) == 5
         assert names == sorted(names, reverse=reverse)
 
     def test_search_endpoint_with_odata(self, client, temporal_filters_test_data):
@@ -406,7 +406,7 @@ class TestCatalogSearchEndpointWithTemporalFilters:
         response = client.get("/catalog/odata/v1/Products?", params=odata_params)
         assert response.status_code == fastapi.status.HTTP_200_OK
         content = json.loads(response.content)
-        assert len(content) == 4
+        assert len(content) == 5
 
         # # todo: have collections with different published dates to make sure the filter is correct
         # for feat in content["features"]:
