@@ -18,11 +18,16 @@ import os
 from typing import Any
 
 from authlib.integrations.starlette_client.apps import StarletteOAuth2App
+from eodag.plugins.search.qssearch import (  # noqa: F401  pylint: disable=unused-import
+    QueryStringSearch,
+)
 from fastapi.testclient import TestClient
 from pytest_httpx import HTTPXMock
 from rs_server_common.authentication.apikey import APIKEY_HEADER, ttl_cache
 from starlette.status import HTTP_200_OK, HTTP_403_FORBIDDEN
 
+# eodag is imported here, at collection time, because pytest_utils (imported lazily inside an async test)
+# needs it and its first import reads files, which blockbuster reports as a blocking call.
 RSPY_UAC_HOMEPAGE = "http://RSPY_UAC_HOMEPAGE"
 RSPY_UAC_CHECK_URL = "http://RSPY_UAC_CHECK_URL"
 OIDC_ENDPOINT = "http://OIDC_ENDPOINT"
