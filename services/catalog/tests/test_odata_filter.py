@@ -14,7 +14,29 @@
 """Small uni tests to check ODATA to CQL2 conversion"""
 
 import pytest
-from rs_server_catalog.odata_filter import ODataFilterError, odata_filter_to_cql2
+from rs_server_catalog.odata_filter import (
+    And,
+    Compare,
+    Func,
+    Literal,
+    Not,
+    ODataFilterError,
+    Or,
+    Parser,
+    Token,
+    odata_filter_to_cql2,
+    tokenize,
+)
+
+
+def parse(text):
+    """Parse a filter into its AST, without translating it."""
+    return Parser(tokenize(text)).parse()
+
+
+def name_eq(value):
+    """AST of `Name eq '<value>'`."""
+    return Compare("Name", "eq", Literal("string", value))
 
 
 def test_publication_date_is_normalized_to_catalog_string():
@@ -65,3 +87,55 @@ def test_invalid_filter(expression):
     """
     with pytest.raises(ODataFilterError):
         odata_filter_to_cql2(expression)
+
+
+def test_tokenize():
+    """Strings (with escaped quotes), dates, GUIDs, numbers and punctuation get their own token kind."""
+    assert tokenize("Name eq 'it''s'") == [Token("IDENT", "Name"), Token("IDENT", "eq"), Token("STRING", "'it''s'")]
+    assert [t.kind for t in tokenize("ContentDate/Start gt 2000-01-01T00:00:00Z")] == ["IDENT", "IDENT", "DATETIME"]
+    assert [t.kind for t in tokenize("Id eq 123e4567-e89b-12d3-a456-426614174000")][-1] == "GUID"
+    assert [t.kind for t in tokenize("f(-1.5, 2)")] == ["IDENT", "LPAREN", "NUMBER", "COMMA", "NUMBER", "RPAREN"]
+
+
+def test_parse_literals_and_function():
+    """Literals are typed (quotes unescaped) and string functions give a Func node."""
+    assert parse("Name eq 'it''s'") == name_eq("it's")
+    assert parse("PublicationDate gt 2000-01-01T00:00:00Z") == Compare(
+        "PublicationDate",
+        "gt",
+        Literal("datetime", "2000-01-01T00:00:00Z"),
+    )
+    assert parse("startswith(Name,'S1')") == Func("startswith", "Name", Literal("string", "S1"))
+
+
+def test_parse_in_list():
+    """`in` takes a parenthesized list of values."""
+    assert parse("Name in ('a','b')") == Compare("Name", "in", [Literal("string", "a"), Literal("string", "b")])
+
+
+def test_parse_precedence():
+    """`not` binds tighter than `and`, which binds tighter than `or`; parentheses override."""
+    a, b, c = name_eq("a"), name_eq("b"), name_eq("c")
+    assert parse("Name eq 'a' or Name eq 'b' and Name eq 'c'") == Or(a, And(b, c))
+    assert parse("not Name eq 'a' and Name eq 'b'") == And(Not(a), b)
+    assert parse("(Name eq 'a' or Name eq 'b') and Name eq 'c'") == And(Or(a, b), c)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "Name = 'a'",
+        "Name eq 'unterminated",
+        "Name eq",
+        "Name eq 'a' and",
+        "(Name eq 'a'",
+        "Name eq 'a' Name eq 'b'",
+        "Name eq 'a' AND Name eq 'b'",
+        "Name in 'a'",
+        "contains(Name, 1)",
+    ],
+)
+def test_parse_syntax_errors(expression):
+    """Bad characters, unexpected end, trailing tokens, uppercase keywords and bad function values are rejected."""
+    with pytest.raises(ODataFilterError):
+        parse(expression)
