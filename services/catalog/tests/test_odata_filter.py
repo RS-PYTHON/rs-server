@@ -25,6 +25,7 @@ from rs_server_catalog.odata_filter import ODataFilterError, odata_filter_to_cql
 
 
 def test_publication_date_is_normalized_to_catalog_string():
+    """Check correct date translation."""
     assert odata_filter_to_cql2("PublicationDate gt 2000-01-01T00:00:00Z") == {
         "args": [{"property": "published"}, "2000-01-01T00:00:00.000000Z"],
         "op": ">",
@@ -32,6 +33,7 @@ def test_publication_date_is_normalized_to_catalog_string():
 
 
 def test_publication_date_is_converted_to_utc_string():
+    """Check correct date translation with a timezone."""
     assert odata_filter_to_cql2("PublicationDate lt 2000-01-01T02:00:00+02:00") == {
         "args": [{"property": "published"}, "2000-01-01T00:00:00.000000Z"],
         "op": "<",
@@ -46,6 +48,7 @@ def test_publication_date_is_converted_to_utc_string():
     ],
 )
 def test_string_and_external_id_values(expression, expected):
+    """Name drops the `.zarr.zip` suffix and Id gets the `rs-odata-prip` scheme prefix."""
     result = odata_filter_to_cql2(expression)
     assert result["args"][1] == expected
 
@@ -60,5 +63,12 @@ def test_string_and_external_id_values(expression, expected):
     ],
 )
 def test_invalid_filter(expression):
+    """
+    Check if the correct error is raised in multiple cases:
+        - unknown property
+        - wrong datetime format
+        - wrong value type
+        - unknown operator
+    """
     with pytest.raises(ODataFilterError):
         odata_filter_to_cql2(expression)
