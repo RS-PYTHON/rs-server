@@ -3151,7 +3151,7 @@ wheels = [
 
 [[package]]
 name = "pygeoapi"
-version = "0.24.0"
+version = "0.25.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "babel" },
@@ -3173,9 +3173,9 @@ dependencies = [
     { name = "sqlalchemy" },
     { name = "tinydb" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5a/be/6c658b14b0b73a301ae7c71298a0046cbea7ba08f029a22fa0a11394b9b6/pygeoapi-0.24.0.tar.gz", hash = "sha256:00cf5c88776284780bb8bcc82f4f48c52d25ddfefc9ba1a65a8f3f811670a0a3", size = 386049, upload-time = "2026-07-28T12:12:17.028Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a9/dd/6b63a450553a0375cb44bf7bdbcbb826929ebb0ff473254afc9d3d361fa8/pygeoapi-0.25.0.tar.gz", hash = "sha256:db858a07bab5c1a9c12e9e855b8c041b8f81424bb09cc70bf366352f64b3c3cd", size = 394194, upload-time = "2026-12-12T14:03:44.384Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0a/f9/b5c7eb51bb73c102e331b7afdcb7413cb3e66418af4ad8910a19acf48caf/pygeoapi-0.24.0-py2.py3-none-any.whl", hash = "sha256:0ca8063121c19b86c90e896ed72758ce942be6c4a232062cc919ff7a8af36435", size = 599073, upload-time = "2026-07-28T12:12:15.854Z" },
+    { url = "https://files.pythonhosted.org/packages/84/e4/3592867d5ac0b0efa5f06ce470f74911b0097e12d730cb19eae189ee39f3/pygeoapi-0.25.0-py2.py3-none-any.whl", hash = "sha256:ff6700a092e6eb7bba8917227f04621d9d99d0ee7938b7a501fbddd31c13e6f0", size = 620693, upload-time = "2026-12-12T14:03:43.229Z" },
 ]
 
 [[package]]
