@@ -47,3 +47,11 @@ updates:
       opentelemetry:
         patterns:
           - "opentelemetry-*"
+
+  # pgstac image of the catalog tests, also used by services/frontend/resources/build_aggregated_openapi.sh
+  - package-ecosystem: "docker-compose"
+    directory: "/services/catalog/tests/resources/db"
+    schedule:
+      interval: "daily"
+    allow:
+      - dependency-name: "stac-utils/pgstac*"

@@ -67,7 +67,8 @@ if [[ " $@ " == *" --run-services "* ]]; then
     done
 
     # Idem for pgstac database
-    db_image="ghcr.io/stac-utils/pgstac:v0.10.2"
+    # The pgstac image is updated by Dependabot in the docker-compose file of the catalog tests: read it from there
+    db_image=$(grep -oP '^\s*image:\s*\K\S*/pgstac:\S+' "$FRONT_DIR/../catalog/tests/resources/db/docker-compose.yml")
     docker pull "$db_image"
     (docker run --rm --network=$network --name=$pgstac_container \
         -e POSTGRES_DB -e POSTGRES_USER -e POSTGRES_PASSWORD \
