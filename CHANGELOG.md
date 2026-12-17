@@ -24,6 +24,45 @@ Changed
 
 None
 
+[1.0a17] - Sprint 43 - 2026-12-16
+=================================
+
+## Added
+
+- RSPY-1161: Convert ADF_SL* L1 aux files
+- RSPY-1178: Fix 'CRITICAL' misconfigurations reported by Trivy
+- RSPY-1190: Migrate S1L0 processing to multi-units task table
+- RSPY-1191: Migrate S3L0 processing to multi-units task table
+- RSPY-1228: Add owner_id to the collection_id returned by the catalog
+- RSPY-1246: Create CRISTAL L0 collections (ADF and products) and roles as part of catalog deployment
+- RSPY-1267: [Catalog] Answer OPTIONS requests with an Allow header based on the user's rights, to enable management from STAC Browser
+- RSPY-1274: Configure the remaining steps of the S3L0 multi-units task table
+- RSPY-1276: Speed up copy to the object storage
+- RSPY-1277: Rehearse and secure the rs-python demo
+- RSPY-1281: Sprint 43 corrections of issues
+- RSPY-1284: Fork processors to use the latest version of CPM
+- RSPY-1287: Build CRISTAL L0 processor docker image and push to OVH registry
+- RSPY-1288: Update Keycloak and its java version to address Java4Shell
+- RSPY-1289: Integrate CRISTAL L0 processor in rs-dpr-service
+- RSPY-1291: Migrate from Poetry to uv
+- RSPY-1293: Fix blocking async functions that call a slow sync
+- RSPY-1307: S1 ARD quicklooks
+
+## Fixed
+
+- RSPY-704: Stacktraces not linked to a span id in logs ( 3 pts)
+- RSPY-1130: Catalog search by item should allow to search with the ID shown in UI (2 pts)
+- RSPY-1243: dask-gateway isolation traefik dynamic config (1 pt)
+- RSPY-1261: [Catalog] OData PRIP endpoints missing from Swagger: reimplement them as FastAPI routes ( 3pts )
+- RSPY-1275: Fix “Permission denied: ‘/.prefect’” warning in process-generic flow ( 2 pts )
+- RSPY-1282: [S3 OLCI L2 Quicklooks] S3 OLCI L2 LFR Quicklook is blank ( 3 pts )
+- RSPY-1285: [S3_OLCI] Error Workflow input 'S3OLCIL0_3' from step 'OL1Processor.1' does not reference a payload input or a workflow output ( 1 pt )
+- RSPY-1286: [S3_OLCI] Processing failed with ValueError: The worker plugin auto-gc does not exist (0 pt -> fixed on CPM side )
+- RSPY-1290: CRISTAL L0 processor docker image : library libgomp is missing (1 pt)
+- RSPY-1292: Computing checksums drastically degrades performances ( 2 pts)
+- RSPY-1294: Platform NONE error when running OLCI L1 processing ( 1 pt )
+- RSPY-1309: Usage of shared disk for all processor (1 pt)
+
 [1.0a16] - Sprint 42 - 2026-11-18
 =================================
 
