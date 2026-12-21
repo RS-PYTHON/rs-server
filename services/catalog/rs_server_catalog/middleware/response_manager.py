@@ -612,6 +612,9 @@ class CatalogResponseManager:
                 self.request_ids["collection_ids"],
             )
             logger.debug("PUT/POST response content before adaptation: %s", response_content)
+            # Update source items only after a successful item write, before adapting the response links.
+            if response_content.get("type") == "Feature":
+                await StacManager.add_source_for_links(request, response_content, self.request_ids)
             response_content = adapt_object_links(response_content, self.request_ids["owner_id"])
 
             # Hide internal default geometry/bbox (used only to satisfy pgstac persistence constraints).

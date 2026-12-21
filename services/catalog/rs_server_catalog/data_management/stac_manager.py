@@ -15,14 +15,23 @@
 
 import os
 import uuid
-from urllib.parse import urlparse
+from urllib.parse import quote, unquote, urlparse, urlsplit
 
-from fastapi import HTTPException
-from rs_server_catalog.data_management.user_handler import add_user_prefix
+from fastapi import HTTPException, Request
+from rs_server_catalog.authentication_catalog import get_authorisation
+from rs_server_catalog.data_management.timestamps_extension import (
+    set_updated_timestamp_to_now,
+)
+from rs_server_catalog.data_management.user_handler import (
+    CATALOG_COLLECTIONS,
+    add_user_prefix,
+    owner_id_and_collection_id,
+)
 from rs_server_catalog.utils import ALTERNATE_STRING, is_s3_path
 from rs_server_common import settings as common_settings
 from rs_server_common.authentication import oauth2
 from rs_server_common.utils.logging import Logging
+from stac_fastapi.pgstac.db import dbfunc
 from starlette.status import HTTP_400_BAD_REQUEST
 
 logger = Logging.default(__name__)
@@ -30,6 +39,76 @@ logger = Logging.default(__name__)
 
 class StacManager:
     """Class grouping functions dedicated to the manipulation of STAC data"""
+
+    @staticmethod
+    async def add_source_for_links(request: Request, item: dict, request_ids: dict) -> None:
+        """Add a reciprocal source_for link to each local item referenced by derived_from."""
+        user = request_ids["user_login"]
+        owner = request_ids["owner_id"]
+        collection = request_ids["collection_ids"][0]
+        route = f"{CATALOG_COLLECTIONS}/"
+        target = (owner, collection, item["id"])
+        # Store a public, relative item URL so the link works through any catalog hostname.
+        target_href = f"{route}{quote(owner, safe='')}:{quote(collection, safe='')}/items/{quote(item['id'], safe='')}"
+        local_hosts = {request.url.netloc, request.base_url.netloc}
+
+        def item_identity(href: str) -> tuple[str, str, str] | None:
+            """Resolve public catalog item paths to owner, collection and item ID."""
+            parsed = urlsplit(href)
+            # Only items belonging to this catalog can be updated locally.
+            if parsed.netloc and parsed.netloc not in local_hosts:
+                return None
+            if parsed.scheme and parsed.scheme not in ("http", "https"):
+                return None
+            path = parsed.path.rstrip("/")
+            if not path.startswith(route):
+                return None
+            parts = path.removeprefix(route).split("/")
+            if len(parts) != 3 or parts[1] != "items" or not parts[2]:
+                return None
+            collection_ref = unquote(parts[0])
+            source_owner, separator, source_collection = collection_ref.partition(":")
+            # An implicit owner follows the same convention as catalog request routing.
+            if not separator:
+                source_owner, source_collection = user, collection_ref.removeprefix(f"{user}_")
+            if not source_owner or not source_collection:
+                return None
+            return source_owner, source_collection, unquote(parts[2])
+
+        # Process each distinct source item once, even if several links reference it.
+        sources = {
+            identity
+            for link in item.get("links", [])
+            if link.get("rel") == "derived_from" and link.get("href")
+            if (identity := item_identity(link["href"])) is not None
+        }
+        for source_owner, source_collection, source_id in sorted(sources):
+            # Updating a source item requires write access to its collection.
+            if not get_authorisation([source_collection], request_ids["auth_roles"] or [], "write", source_owner, user):
+                logger.warning("Cannot update provenance for %s:%s/%s", source_owner, source_collection, source_id)
+                continue
+            internal_collection = owner_id_and_collection_id(source_owner, source_collection)
+            # Lock the source for the transaction to prevent concurrent publications from losing links.
+            async with request.app.state.get_connection(request, "w") as conn, conn.transaction():
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                    f"source_for:{internal_collection}/{source_id}",
+                )
+                source = await conn.fetchval("SELECT pgstac.get_item($1, $2)", source_id, internal_collection)
+                if source is None:
+                    logger.warning("Source item %s/%s was not found", internal_collection, source_id)
+                    continue
+                links = source.setdefault("links", [])
+                # Compare item identities so absolute and relative URLs cannot create duplicates.
+                if any(
+                    link.get("rel") == "source_for" and item_identity(link.get("href", "")) == target for link in links
+                ):
+                    continue
+                links.append({"rel": "source_for", "href": target_href, "type": "application/geo+json"})
+                # Persist the metadata change directly in pgSTAC.
+                set_updated_timestamp_to_now(source)
+                await dbfunc(conn, "update_item", source)
+                logger.info("Added source_for from %s/%s to %s", internal_collection, source_id, target_href)
 
     @staticmethod
     async def add_authentication_extension(content: dict) -> None:
