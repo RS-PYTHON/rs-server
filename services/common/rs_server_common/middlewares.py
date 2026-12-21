@@ -320,16 +320,27 @@ class PaginationLinksMiddleware(BaseHTTPMiddleware):
             response = await call_next(request)
 
             encoding = response.headers.get("content-encoding", "")
+            raw_body = b"".join([section async for section in response.body_iterator])
             if encoding == "br":
-                body_bytes = b"".join([section async for section in response.body_iterator])
-                response_body = brotli.decompress(body_bytes)
+                response_body = brotli.decompress(raw_body)
 
                 if request.url.path == "/catalog/search":
                     first_link["auth:refs"] = ["apikey", "openid", "oauth2"]
             else:
-                response_body = b""
-                async for chunk in response.body_iterator:
-                    response_body += chunk
+                response_body = raw_body
+
+            headers = dict(response.headers)
+            headers.pop("content-length", None)
+
+            # Fast path: if "previous" is not present in the payload, no "first" link needs to be injected,
+            # so avoid re-parsing, re-serializing, and re-compressing the entire response body.
+            if b"previous" not in response_body:
+                return Response(
+                    content=raw_body,
+                    status_code=response.status_code,
+                    headers=headers,
+                    media_type=response.headers.get("content-type"),
+                )
 
             try:
                 data = json.loads(response_body)
@@ -337,12 +348,16 @@ class PaginationLinksMiddleware(BaseHTTPMiddleware):
                 links = data.get("links", [])
                 has_prev = any(link.get("rel") == "previous" for link in links)
 
-                if has_prev is True:
-                    links.append(first_link)
-                    data["links"] = links
+                if not has_prev:
+                    return Response(
+                        content=raw_body,
+                        status_code=response.status_code,
+                        headers=headers,
+                        media_type=response.headers.get("content-type"),
+                    )
 
-                headers = dict(response.headers)
-                headers.pop("content-length", None)
+                links.append(first_link)
+                data["links"] = links
 
                 if encoding == "br":
                     new_body = brotli.compress(json.dumps(data).encode("utf-8"))
@@ -356,11 +371,8 @@ class PaginationLinksMiddleware(BaseHTTPMiddleware):
                     media_type="application/json",
                 )
             except Exception:  # pylint: disable = broad-exception-caught
-                headers = dict(response.headers)
-                headers.pop("content-length", None)
-
                 response = Response(
-                    content=response_body,
+                    content=raw_body,
                     status_code=response.status_code,
                     headers=headers,
                     media_type=response.headers.get("content-type"),
