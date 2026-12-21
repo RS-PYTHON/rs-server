@@ -607,7 +607,7 @@ def stac_to_odata(stac_params: dict) -> list[dict]:
         prop = feature["properties"]
 
         # Return assets, not features
-        for _, asset_props in feature["assets"].items():
+        for asset_name, asset_props in feature["assets"].items():
 
             # Retrieve UUID from asset properties
             feature_uuid = ""
@@ -620,7 +620,16 @@ def stac_to_odata(stac_params: dict) -> list[dict]:
             # Build odata property dictionary for the asset
             checksum = asset_props.get("file:checksum")
             if checksum is not None:
-                checksum = multihash_to_md5(checksum)
+                try:
+                    checksum = multihash_to_md5(checksum)
+                except (ValueError, TypeError) as error:
+                    logger.warning(
+                        "Skipping product %s asset %s due to invalid checksum: %s",
+                        feature["id"],
+                        asset_name,
+                        error,
+                    )
+                    continue
             odata_prop = {
                 "Name": feature["id"],
                 "ContentType": prop.get("type"),
