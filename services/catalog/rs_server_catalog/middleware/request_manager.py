@@ -757,6 +757,32 @@ collection owned by the '{self.request_ids['owner_id']}' user",
         logger.info("Delete request authorized for %s", request.scope["path"])
         return True
 
+    async def _resolve_search_collections(
+        self,
+        request: Request,
+        collections: list[str],
+        verified_collections: set[str],
+    ) -> list[str]:
+        """Resolve search collection names to existing pgstac collection IDs without duplicate DB lookups."""
+        resolved: list[str] = []
+        for collection in collections:
+            normalized = collection.replace(":", "_")
+            owner_prefixed = f"{self.request_ids['owner_id']}_{normalized}"
+
+            if normalized in verified_collections or await self._collection_exists(request, normalized):
+                verified_collections.add(normalized)
+                resolved.append(normalized)
+            elif owner_prefixed in verified_collections or await self._collection_exists(request, owner_prefixed):
+                verified_collections.add(owner_prefixed)
+                resolved.append(owner_prefixed)
+                logger.debug(f"Using collection name: {owner_prefixed}")
+            else:
+                raise HTTPException(
+                    status_code=HTTP_404_NOT_FOUND,
+                    detail=f"Collection {collection} not found.",
+                )
+        return resolved
+
     async def manage_search_request(  # pylint: disable=too-many-statements,too-many-branches
         self,
         request: Request,
@@ -775,6 +801,8 @@ collection owned by the '{self.request_ids['owner_id']}' user",
         Returns:
             Request: the new request with the collection name updated.
         """
+        verified_collections: set[str] = set()
+
         # ---------- POST requests
         if request.method == "POST":
             content = await request.json()
@@ -809,22 +837,12 @@ collection owned by the '{self.request_ids['owner_id']}' user",
 
             # ----- Call /catalog/search with POST method endpoint
             if "collections" in content:
-                # Check if each collection exist with their raw name, if not concatenate owner_id to the collection name
-                for i, collection in enumerate(content["collections"]):
-                    normalized = collection.replace(":", "_")
-                    owner_prefixed = f"{self.request_ids['owner_id']}_{normalized}"
-
-                    if await self._collection_exists(request, normalized):
-                        content["collections"][i] = normalized
-                    elif await self._collection_exists(request, owner_prefixed):
-                        content["collections"][i] = owner_prefixed
-                        logger.debug(f"Using collection name: {content['collections'][i]}")
-                    else:
-                        raise HTTPException(
-                            status_code=HTTP_404_NOT_FOUND,
-                            detail=f"Collection {collection} not found.",
-                        )
-
+                # Check if each collection exists with its raw name, else prepend owner_id
+                content["collections"] = await self._resolve_search_collections(
+                    request,
+                    content["collections"],
+                    verified_collections,
+                )
                 self.request_ids["collection_ids"] = content["collections"]
                 logger.info("POST search collections resolved to %s", self.request_ids["collection_ids"])
 
@@ -878,25 +896,11 @@ collection owned by the '{self.request_ids['owner_id']}' user",
 
             # ----- Catch endpoint catalog/search + query parameters (e.g. /search?ids=S3_OLC&collections=titi)
             if "collections" in query_params_dict:
-                coll_list = query_params_dict["collections"].split(",")
-
-                # Check if each collection exist with their raw name, if not concatenate owner_id to the collection name
-                for i, collection in enumerate(coll_list):
-                    # Handle case when user is specified in ?collections=user:collection
-                    normalized = collection.replace(":", "_")
-                    owner_prefixed = f"{self.request_ids['owner_id']}_{normalized}"
-
-                    if await self._collection_exists(request, normalized):
-                        coll_list[i] = normalized
-                    elif await self._collection_exists(request, owner_prefixed):
-                        coll_list[i] = owner_prefixed
-                        logger.debug(f"Using collection name: {owner_prefixed}")
-                    else:
-                        raise HTTPException(
-                            status_code=HTTP_404_NOT_FOUND,
-                            detail=f"Collection {collection} not found.",
-                        )
-
+                coll_list = await self._resolve_search_collections(
+                    request,
+                    query_params_dict["collections"].split(","),
+                    verified_collections,
+                )
                 self.request_ids["collection_ids"] = coll_list
                 query_params_dict["collections"] = ",".join(coll_list)
                 logger.info("GET search collections resolved to %s", self.request_ids["collection_ids"])
@@ -924,10 +928,12 @@ collection owned by the '{self.request_ids['owner_id']}' user",
             if query_params_dict != original_query_params:
                 request = self._override_request_query_string(request, query_params_dict)
 
-        # Check that the collection from the request exists
+        # Check that any collection not already verified above exists
         for collection in self.request_ids["collection_ids"]:
-            if not await self._collection_exists(request, collection):
-                raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=f"Collection {collection} not found.")
+            if collection not in verified_collections:
+                if not await self._collection_exists(request, collection):
+                    raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=f"Collection {collection} not found.")
+                verified_collections.add(collection)
         logger.debug("Catalog search request ids after management: %s", self.request_ids)
 
         # Check authorisation in cluster mode

@@ -158,3 +158,80 @@ async def test_manage_delete_request_s3_cleanup_retries_exhausted(mocker):
         request_path,
         2,
     )
+
+
+@pytest.mark.asyncio
+async def test_manage_search_request_post_checks_collection_once(mocker):
+    """POST /search should not re-check a collection that was already verified during resolution."""
+    request = mocker.Mock(method="POST", scope={"path": "/catalog/search"})
+    request.json = mocker.AsyncMock(return_value={"collections": ["copernicus_s03olcl0_"]})
+    manager = rm.CatalogRequestManager(
+        mocker.Mock(),
+        {
+            "auth_roles": [],
+            "user_login": "copernicus",
+            "owner_id": "copernicus",
+            "collection_ids": ["copernicus_s03olcl0_"],
+            "item_id": "",
+        },
+    )
+    mock_exists = mocker.patch.object(manager, "_collection_exists", new=mocker.AsyncMock(return_value=True))
+    mocker.patch.object(rm.common_settings, "CLUSTER_MODE", False)
+
+    await manager.manage_search_request(request)
+
+    mock_exists.assert_awaited_once_with(request, "copernicus_s03olcl0_")
+
+
+@pytest.mark.asyncio
+async def test_manage_search_request_get_checks_collection_once(mocker):
+    """GET /search should not re-check a collection that was already verified during resolution."""
+    request = mocker.Mock(
+        method="GET",
+        scope={"path": "/catalog/search", "query_string": b"collections=copernicus:s03olcl0_"},
+        query_params={"collections": "copernicus:s03olcl0_"},
+    )
+    manager = rm.CatalogRequestManager(
+        mocker.Mock(),
+        {
+            "auth_roles": [],
+            "user_login": "copernicus",
+            "owner_id": "copernicus",
+            "collection_ids": [],
+            "item_id": "",
+        },
+    )
+    mock_exists = mocker.patch.object(manager, "_collection_exists", new=mocker.AsyncMock(return_value=True))
+    mocker.patch.object(rm.common_settings, "CLUSTER_MODE", False)
+
+    await manager.manage_search_request(request)
+
+    mock_exists.assert_awaited_once_with(request, "copernicus_s03olcl0_")
+
+
+@pytest.mark.asyncio
+async def test_manage_search_request_owner_prefixed_fallback_not_rechecked(mocker):
+    """Owner-prefixed fallback should check normalized then owner_prefixed, and not re-check afterwards."""
+    request = mocker.Mock(method="POST", scope={"path": "/catalog/search"})
+    request.json = mocker.AsyncMock(return_value={"collections": ["s03olcl0_"]})
+    manager = rm.CatalogRequestManager(
+        mocker.Mock(),
+        {
+            "auth_roles": [],
+            "user_login": "copernicus",
+            "owner_id": "copernicus",
+            "collection_ids": ["s03olcl0_"],
+            "item_id": "",
+        },
+    )
+    mock_exists = mocker.patch.object(
+        manager,
+        "_collection_exists",
+        new=mocker.AsyncMock(side_effect=[False, True]),
+    )
+    mocker.patch.object(rm.common_settings, "CLUSTER_MODE", False)
+
+    await manager.manage_search_request(request)
+
+    assert mock_exists.await_count == 2
+    assert manager.request_ids["collection_ids"] == ["copernicus_s03olcl0_"]
