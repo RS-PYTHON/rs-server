@@ -24,13 +24,14 @@ class UvicornSettings(BaseSettings):
     Uvicorn deployment settings, read from the APP_HOST, APP_PORT and RELOAD env vars.
 
     They were removed from the stac-fastapi ApiSettings in stac-fastapi 7.0.0, so we define them here
-    with the same names and default values.
+    with the same names. ``reload`` defaults to ``False`` so production containers do not run a file
+    watcher and can scale via ``WEB_CONCURRENCY``.
     """
 
     # Bind to all interfaces for container networking; override via APP_HOST.
     app_host: str = "0.0.0.0"  # nosec B104
     app_port: int = 8000
-    reload: bool = True
+    reload: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

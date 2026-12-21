@@ -80,8 +80,9 @@ ENV INSTALLED_BLOCKBUSTER=true
 WORKDIR /home/user/rs-server
 ENV RELOAD=true
 
-# Standard image: nothing to add
+# Standard image: explicitly disable reload in production
 FROM runtime AS debug-false
+ENV RELOAD=false
 
 # Final stage, selected by the DEBUG_MODE build argument. The other stage is not built.
 FROM debug-${DEBUG_MODE}

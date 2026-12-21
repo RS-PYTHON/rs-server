@@ -25,7 +25,7 @@ class TestUvicornSettings:
     """Class to group the test cases for the UvicornSettings class"""
 
     def test_default_values(self, monkeypatch):
-        """Test the default values, same as the ones removed from the stac-fastapi 7.0.0 ApiSettings."""
+        """Test the default values (reload disabled by default for production safety)."""
         # The conftest loads a .env file that sets these env vars, so remove them
         for env_var in ("APP_HOST", "APP_PORT", "RELOAD"):
             monkeypatch.delenv(env_var, raising=False)
@@ -34,19 +34,19 @@ class TestUvicornSettings:
 
         assert settings.app_host == "0.0.0.0"  # nosec B104
         assert settings.app_port == 8000
-        assert settings.reload is True
+        assert settings.reload is False
 
     def test_values_from_env(self, monkeypatch):
         """Test that the values are read and converted from the APP_HOST, APP_PORT and RELOAD env vars."""
         monkeypatch.setenv("APP_HOST", "127.0.0.1")
         monkeypatch.setenv("APP_PORT", "8083")
-        monkeypatch.setenv("RELOAD", "false")
+        monkeypatch.setenv("RELOAD", "true")
 
         settings = UvicornSettings(_env_file=None)
 
         assert settings.app_host == "127.0.0.1"
         assert settings.app_port == 8083
-        assert settings.reload is False
+        assert settings.reload is True
 
 
 def test_run(mocker, monkeypatch):
