@@ -88,3 +88,32 @@ def test_pagination_links_middleware_handles_malformed_json():
     assert resp.headers.get("content-type") == "application/json"
     assert resp.headers.get("content-encoding") is None
     assert resp.text == "not-json"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"], ids=["asyncio"])
+async def test_pagination_links_middleware_skips_json_reserialization_without_previous(mocker):
+    """When no 'previous' link is present, the middleware must return the raw body without JSON parsing/dumping."""
+    app = FastAPI()
+    app.add_middleware(HandleExceptionsMiddleware)
+    app.add_middleware(PaginationLinksMiddleware)
+
+    payload = {"links": [{"rel": "self", "href": "http://test/catalog/search"}], "features": []}
+    raw = json.dumps(payload).encode("utf-8")
+
+    @app.post("/catalog/search")
+    def catalog_search():
+        return Response(content=raw, status_code=200, media_type="application/geo+json")
+
+    spy_loads = mocker.spy(json, "loads")
+    spy_dumps = mocker.spy(json, "dumps")
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post("/catalog/search", json={"limit": 1})
+        assert resp.status_code == 200
+        assert resp.content == raw
+        assert resp.headers.get("content-type") == "application/geo+json"
+
+    assert all(call.args[0] != raw for call in spy_loads.call_args_list)
+    spy_dumps.assert_not_called()

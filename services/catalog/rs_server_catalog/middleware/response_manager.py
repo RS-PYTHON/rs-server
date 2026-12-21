@@ -31,6 +31,7 @@ from rs_server_catalog.data_management.user_handler import (
     CATALOG_COLLECTIONS,
     adapt_links,
     adapt_object_links,
+    add_user_prefix,
 )
 from rs_server_catalog.utils import (
     CATALOG_PREFIX,
@@ -323,11 +324,19 @@ class CatalogResponseManager:
             self.request_ids["owner_id"],
             self.request_ids["collection_ids"],
         )
-        content = adapt_links(content, "features")
-        for collection_id in self.request_ids["collection_ids"]:
-            # Apply collection-specific link adaptation after the generic pass so
-            # feature links contain the public owner/collection path shape.
-            content = adapt_links(content, "features", self.request_ids["owner_id"], collection_id)
+        collection_ids = self.request_ids["collection_ids"]
+        owner_id = self.request_ids["owner_id"]
+        if collection_ids:
+            # Adapt feature links once (using the resolved owner) and top-level links for the first collection.
+            content = adapt_links(content, "features", owner_id, collection_ids[0])
+            # For multi-collection searches, only update top-level links for any additional collections.
+            for collection_id in collection_ids[1:]:
+                for link in content["links"]:
+                    link_parser = urlparse(link["href"])
+                    new_path = add_user_prefix(link_parser.path, owner_id, collection_id)
+                    link["href"] = link_parser._replace(path=new_path).geturl()
+        else:
+            content = adapt_links(content, "features", owner_id)
         content = mask_internal_default_geometry_and_bbox(content)
         content = add_thumbnail_download_alternates(content)
 
