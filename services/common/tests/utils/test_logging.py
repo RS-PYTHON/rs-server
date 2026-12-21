@@ -19,7 +19,8 @@ import logging
 import re
 import sys
 
-from rs_server_common.utils.logging import CustomFormatter
+import pytest
+from rs_server_common.utils.logging import CustomFormatter, resolve_log_level
 
 
 def format_record(msg: str, exc_info=None) -> str:
@@ -57,3 +58,19 @@ def test_multi_line_log_is_indented():
     assert lines[3] == "  Traceback (most recent call last):"
     assert lines[-1] == "  ValueError: my error"
     assert all(re.match(r"^\s", line) for line in lines[1:])
+
+
+@pytest.mark.parametrize(
+    "raw_level, expected",
+    [
+        (None, logging.INFO),
+        ("", logging.INFO),
+        ("debug", logging.DEBUG),
+        (" WARNING ", logging.WARNING),
+        ("ERROR", logging.ERROR),
+        ("not_a_level", logging.INFO),
+    ],
+)
+def test_resolve_log_level(raw_level, expected):
+    """Test resolving RSPY_LOG_LEVEL values with INFO fallback."""
+    assert resolve_log_level(raw_level) == expected
