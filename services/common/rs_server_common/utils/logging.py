@@ -15,7 +15,16 @@
 """Logging utility."""
 
 import logging
+import os
 from threading import Lock
+
+
+def resolve_log_level(raw_level: str | None, default: int = logging.INFO) -> int:
+    """Resolve a log level name (e.g. from ``RSPY_LOG_LEVEL``), falling back to ``default`` if unset or invalid."""
+    if not raw_level:
+        return default
+    level = logging.getLevelNamesMapping().get(raw_level.strip().upper())
+    return level if isinstance(level, int) else default
 
 
 class Logging:  # pylint: disable=too-few-public-methods
@@ -24,11 +33,11 @@ class Logging:  # pylint: disable=too-few-public-methods
 
     Attributes:
         lock: For code synchronization
-        level: Minimal log level to use for all new logging instances.
+        level: Minimal log level to use for all new logging instances (configured via ``RSPY_LOG_LEVEL``, default INFO).
     """
 
     lock = Lock()
-    level = logging.DEBUG
+    level: int | str = resolve_log_level(os.getenv("RSPY_LOG_LEVEL"), default=logging.INFO)
 
     @classmethod
     def default(cls, name="rspy"):
@@ -89,6 +98,15 @@ class CustomFormatter(logging.Formatter):
         logging.ERROR: _FORMAT.format(color=_BOLD_RED),
         logging.CRITICAL: _FORMAT.format(color=_RED),
     }
+    _FORMATTERS = {
+        logging.NOTSET: logging.Formatter(_FORMATS[logging.NOTSET], _DATETIME),
+        logging.DEBUG: logging.Formatter(_FORMATS[logging.DEBUG], _DATETIME),
+        logging.INFO: logging.Formatter(_FORMATS[logging.INFO], _DATETIME),
+        logging.WARNING: logging.Formatter(_FORMATS[logging.WARNING], _DATETIME),
+        logging.ERROR: logging.Formatter(_FORMATS[logging.ERROR], _DATETIME),
+        logging.CRITICAL: logging.Formatter(_FORMATS[logging.CRITICAL], _DATETIME),
+    }
+    _DEFAULT_FORMATTER = logging.Formatter(None, _DATETIME)
 
     def format(self, record):
 
@@ -97,8 +115,7 @@ class CustomFormatter(logging.Formatter):
             if key not in record.__dict__:
                 record.__dict__[key] = None
 
-        level_format = self._FORMATS.get(record.levelno)
-        formatter = logging.Formatter(level_format, self._DATETIME)
+        formatter = self._FORMATTERS.get(record.levelno, self._DEFAULT_FORMATTER)
 
         # Indent the next lines of a multi-line log (message on several lines, stack trace, ...).
         # The log collector (Alloy) starts a new log entry on each line that doesn't start with
