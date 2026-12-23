@@ -775,6 +775,8 @@ collection owned by the '{self.request_ids['owner_id']}' user",
         Returns:
             Request: the new request with the collection name updated.
         """
+        checked_collections: set[str] = set()
+
         # ---------- POST requests
         if request.method == "POST":
             content = await request.json()
@@ -824,6 +826,7 @@ collection owned by the '{self.request_ids['owner_id']}' user",
                             status_code=HTTP_404_NOT_FOUND,
                             detail=f"Collection {collection} not found.",
                         )
+                    checked_collections.add(content["collections"][i])
 
                 self.request_ids["collection_ids"] = content["collections"]
                 logger.info("POST search collections resolved to %s", self.request_ids["collection_ids"])
@@ -896,6 +899,7 @@ collection owned by the '{self.request_ids['owner_id']}' user",
                             status_code=HTTP_404_NOT_FOUND,
                             detail=f"Collection {collection} not found.",
                         )
+                    checked_collections.add(coll_list[i])
 
                 self.request_ids["collection_ids"] = coll_list
                 query_params_dict["collections"] = ",".join(coll_list)
@@ -926,7 +930,7 @@ collection owned by the '{self.request_ids['owner_id']}' user",
 
         # Check that the collection from the request exists
         for collection in self.request_ids["collection_ids"]:
-            if not await self._collection_exists(request, collection):
+            if collection not in checked_collections and not await self._collection_exists(request, collection):
                 raise HTTPException(status_code=HTTP_404_NOT_FOUND, detail=f"Collection {collection} not found.")
         logger.debug("Catalog search request ids after management: %s", self.request_ids)
 

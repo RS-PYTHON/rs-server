@@ -15,10 +15,13 @@
 """Unit tests for request_manager helpers."""
 
 import json
+from urllib.parse import urlencode
 
 import pytest
 from fastapi import HTTPException
 from rs_server_catalog.middleware import request_manager as rm
+from stac_fastapi.types.errors import NotFoundError
+from starlette.requests import Request
 
 
 def test_parse_filter_to_json_cql2_json_string():
@@ -158,3 +161,167 @@ async def test_manage_delete_request_s3_cleanup_retries_exhausted(mocker):
         request_path,
         2,
     )
+
+
+@pytest.mark.parametrize("method", ["POST", "GET"])
+@pytest.mark.parametrize(
+    "collections, existing, expected, lookups",
+    [
+        (["owner:one"], {"owner_one"}, ["owner_one"], ["owner_one"]),
+        (["one"], {"owner_one"}, ["owner_one"], ["one", "owner_one"]),
+        (
+            ["owner:one", "owner:two"],
+            {"owner_one", "owner_two"},
+            ["owner_one", "owner_two"],
+            ["owner_one", "owner_two"],
+        ),
+    ],
+)
+async def test_search_reuses_validated_collections(mocker, method, collections, existing, expected, lookups):
+    """Resolve and authorize each search without rechecking the resolved collections."""
+
+    async def get_collection(collection_id, _request):
+        if collection_id not in existing:
+            raise NotFoundError("Collection not found")
+        return {}
+
+    client = mocker.Mock()
+    client.get_collection = mocker.AsyncMock(side_effect=get_collection)
+    request_ids = {
+        "owner_id": "owner",
+        "user_login": "reader",
+        "auth_roles": ["role"],
+        "collection_ids": [],
+        "item_id": "",
+    }
+    manager = rm.CatalogRequestManager(client, request_ids)
+    mocker.patch.object(rm.common_settings, "CLUSTER_MODE", True)
+    authorize = mocker.patch.object(rm, "get_authorisation")
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": "/catalog/search",
+        "headers": [],
+        "query_string": urlencode({"collections": ",".join(collections)}).encode() if method == "GET" else b"",
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": json.dumps({"collections": collections}).encode(), "more_body": False}
+
+    await manager.manage_search_request(Request(scope, receive))
+
+    assert request_ids["collection_ids"] == expected
+    assert [call.args[0] for call in client.get_collection.await_args_list] == lookups
+    authorize.assert_called_once_with(
+        expected,
+        ["role"],
+        "read",
+        "owner",
+        "reader",
+        owner_prefix=True,
+        raise_if_unauthorized=True,
+    )
+
+
+async def test_search_checks_preexisting_request_ids(mocker):
+    """Validate request IDs even when the search does not specify collections."""
+    client = mocker.Mock()
+    client.get_collection = mocker.AsyncMock(side_effect=NotFoundError("Collection not found"))
+    manager = rm.CatalogRequestManager(
+        client,
+        {"owner_id": "owner", "user_login": "reader", "auth_roles": [], "collection_ids": ["owner_missing"]},
+    )
+    request = Request({"type": "http", "method": "GET", "path": "/catalog/search", "query_string": b"", "headers": []})
+
+    with pytest.raises(HTTPException) as exc_info:
+        await manager.manage_search_request(request)
+
+    assert exc_info.value.status_code == 404
+    client.get_collection.assert_awaited_once_with("owner_missing", request)
+
+
+@pytest.mark.parametrize("method", ["POST", "GET"])
+async def test_search_missing_collection_still_returns_404(mocker, method):
+    """Keep the original 404 when neither collection name exists."""
+    client = mocker.Mock()
+    client.get_collection = mocker.AsyncMock(side_effect=NotFoundError("Collection not found"))
+    manager = rm.CatalogRequestManager(
+        client,
+        {"owner_id": "owner", "user_login": "reader", "auth_roles": [], "collection_ids": []},
+    )
+    mocker.patch.object(rm.common_settings, "CLUSTER_MODE", True)
+    authorize = mocker.patch.object(rm, "get_authorisation")
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": "/catalog/search",
+        "headers": [],
+        "query_string": b"collections=missing" if method == "GET" else b"",
+    }
+
+    async def receive():
+        return {"type": "http.request", "body": b'{"collections":["missing"]}', "more_body": False}
+
+    with pytest.raises(HTTPException) as exc_info:
+        await manager.manage_search_request(Request(scope, receive))
+
+    assert exc_info.value.status_code == 404
+    assert [call.args[0] for call in client.get_collection.await_args_list] == ["missing", "owner_missing"]
+    authorize.assert_not_called()
+
+
+async def test_search_still_rejects_unauthorized_access(mocker):
+    """A previously checked collection still requires read authorization."""
+    client = mocker.Mock()
+    client.get_collection = mocker.AsyncMock(return_value={})
+    manager = rm.CatalogRequestManager(
+        client,
+        {"owner_id": "owner", "user_login": "reader", "auth_roles": [], "collection_ids": []},
+    )
+    mocker.patch.object(rm.common_settings, "CLUSTER_MODE", True)
+    mocker.patch.object(rm, "get_authorisation", side_effect=HTTPException(status_code=403))
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/catalog/search",
+            "query_string": b"collections=owner%3Aone",
+            "headers": [],
+        },
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        await manager.manage_search_request(request)
+
+    assert exc_info.value.status_code == 403
+    client.get_collection.assert_awaited_once_with("owner_one", request)
+
+
+async def test_search_rechecks_collection_on_next_request(mocker):
+    """A successful lookup must not be cached across requests."""
+    client = mocker.Mock()
+    client.get_collection = mocker.AsyncMock(
+        side_effect=[{}, NotFoundError("Collection not found"), NotFoundError("Collection not found")],
+    )
+    manager = rm.CatalogRequestManager(
+        client,
+        {"owner_id": "owner", "user_login": "reader", "auth_roles": [], "collection_ids": []},
+    )
+    mocker.patch.object(rm.common_settings, "CLUSTER_MODE", False)
+
+    def request():
+        return Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/catalog/search",
+                "query_string": b"collections=owner%3Aone",
+                "headers": [],
+            },
+        )
+
+    await manager.manage_search_request(request())
+    with pytest.raises(HTTPException) as exc_info:
+        await manager.manage_search_request(request())
+
+    assert exc_info.value.status_code == 404
