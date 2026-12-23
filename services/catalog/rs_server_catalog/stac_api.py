@@ -160,7 +160,7 @@ class CatalogTransactionsClient(TransactionsClient):
         collection_id: str,
         item_id: str,
         item: Item,
-        **kwargs,
+        **_kwargs,
     ) -> StacItem:
         """Replace an item and update its sources in the same transaction."""
         return await self._write_item(request, collection_id, item, "update_item", item_id)
