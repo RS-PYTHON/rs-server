@@ -26,13 +26,86 @@ from uuid import UUID
 
 import fastapi
 import pytest
-from rs_server_catalog.data_management import timestamps_extension
+from rs_server_catalog.data_management import stac_manager, timestamps_extension
 
 DATE_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 
 class TestCatalogPublishFeature:
     """Class used to group tests that publish a feature"""
+
+    @pytest.mark.parametrize("method", ["POST", "PUT"])
+    def test_source_for_publication_rollback(
+        self,
+        init_buckets,
+        client,
+        a_minimal_collection,
+        a_correct_feature,
+        method,
+    ):
+        """A failure updating the second source rolls back the item and both source updates."""
+        items_url = "/catalog/collections/fixture_owner:fixture_collection/items"
+        feature = copy.deepcopy(a_correct_feature)
+        feature["collection"] = "fixture_collection"
+        feature["assets"] = {}
+        source_urls = [f"{items_url}/source-a", f"{items_url}/source-c"]
+        for source_url in source_urls:
+            source = {**feature, "id": source_url.rsplit("/", 1)[-1]}
+            assert client.post(items_url, json=source).status_code == fastapi.status.HTTP_201_CREATED
+
+        derived = {**feature, "id": "derived-b"}
+        derived_url = f"{items_url}/{derived['id']}"
+        if method == "PUT":
+            # A failed replacement must preserve the previous item metadata.
+            assert client.post(items_url, json=derived).status_code == fastapi.status.HTTP_201_CREATED
+        original_item = client.get(derived_url)
+        assert original_item.status_code == (200 if method == "PUT" else 404)
+        original_sources = [client.get(url).json() for url in source_urls]
+        derived["links"] = [{"rel": "derived_from", "href": url, "type": "application/geo+json"} for url in source_urls]
+
+        original_dbfunc = stac_manager.dbfunc
+        updated_sources = []
+
+        async def fail_second_source(conn, operation, item):
+            # Allow the first source update to reach PostgreSQL before failing the second.
+            updated_sources.append(item["id"])
+            if item["id"] == "source-c":
+                raise fastapi.HTTPException(status_code=500, detail="Simulated source update failure")
+            return await original_dbfunc(conn, operation, item)
+
+        publish_url = items_url if method == "POST" else derived_url
+        with patch.object(stac_manager, "dbfunc", side_effect=fail_second_source):
+            response = client.request(method, publish_url, json=derived)
+        assert response.status_code == fastapi.status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert updated_sources == ["source-a", "source-c"]
+
+        # Both source items and the derived item must match their pre-request state.
+        for url, original in zip(source_urls, original_sources):
+            assert client.get(url).json() == original
+        restored_item = client.get(derived_url)
+        assert restored_item.status_code == original_item.status_code
+        if method == "PUT":
+            assert restored_item.json() == original_item.json()
+
+        # Retrying the same request succeeds; republishing it must not duplicate links.
+        expected_status = fastapi.status.HTTP_201_CREATED if method == "POST" else fastapi.status.HTTP_200_OK
+        assert client.request(method, publish_url, json=derived).status_code == expected_status
+        assert client.put(derived_url, json=derived).status_code == fastapi.status.HTTP_200_OK
+
+        # A second derived product must add its own link without replacing the first.
+        second = {**derived, "id": "derived-d"}
+        assert client.post(items_url, json=second).status_code == fastapi.status.HTTP_201_CREATED
+        for source_url in source_urls:
+            links = client.get(source_url).json()["links"]
+            assert sorted(link["href"] for link in links if link["rel"] == "source_for") == [
+                f"http://testserver{derived_url}",
+                f"http://testserver{items_url}/{second['id']}",
+            ]
+        # Delete the collection while the S3 and OSAM mocks are still active.
+        assert (
+            client.delete("/catalog/collections/fixture_owner:fixture_collection").status_code
+            == fastapi.status.HTTP_200_OK
+        )
 
     def test_create_new_minimal_feature(self, init_buckets, client, a_minimal_collection, a_correct_feature):
         """Test that a feature is correctly published into catalogDB
