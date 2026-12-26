@@ -213,6 +213,8 @@ class UserCatalog:  # pylint: disable=too-few-public-methods
             )
             return request
 
+        # Share the authorized request identifiers with the transaction client.
+        request.state.catalog_request_ids = request_manager.request_ids
         response = await call_next(request)
         logger.info(
             "Catalog backend response for %s %s has status %s",

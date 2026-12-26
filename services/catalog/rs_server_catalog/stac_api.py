@@ -22,6 +22,7 @@ them once so they can be shared between ``rs_server_catalog.app`` and
 """
 
 from math import isfinite
+from typing import cast
 
 from fastapi import HTTPException, Request
 from geojson_pydantic import (
@@ -34,12 +35,22 @@ from geojson_pydantic import (
     Polygon,
 )
 from geojson_pydantic.types import Position2D
+from rs_server_catalog.data_management.stac_manager import StacManager
+from stac_fastapi.extensions import TransactionExtension
 from stac_fastapi.pgstac.app import instantiate_api
 from stac_fastapi.pgstac.config import Settings
 from stac_fastapi.pgstac.core import CoreCrudClient
-from stac_fastapi.pgstac.models.links import PagingLinks
+from stac_fastapi.pgstac.db import dbfunc
+from stac_fastapi.pgstac.models.extensions import Extensions
+from stac_fastapi.pgstac.models.links import ItemLinks, PagingLinks
+from stac_fastapi.pgstac.transactions import TransactionsClient
 from stac_fastapi.pgstac.types.search import PgstacSearch
+from stac_fastapi.types.extension import ApiExtension
+from stac_fastapi.types.stac import Item as StacItem
 from stac_fastapi.types.stac import ItemCollection
+from stac_pydantic import Item
+from stac_pydantic import ItemCollection as ItemCollectionModel
+from starlette.responses import Response
 from starlette.status import HTTP_400_BAD_REQUEST
 
 
@@ -127,6 +138,71 @@ class CatalogSearchClient(CoreCrudClient):
         return await super()._search_base(backend_request, request)
 
 
+class CatalogTransactionsClient(TransactionsClient):
+    """Publish individual items and their reverse provenance links atomically."""
+
+    async def create_item(
+        self,
+        collection_id: str,
+        item: Item | ItemCollectionModel,
+        request: Request,
+        **kwargs,
+    ) -> StacItem | Response | None:
+        """Create an item and update its sources in the same transaction."""
+        # Keep the upstream handling of FeatureCollection requests.
+        if not isinstance(item, Item):
+            return await super().create_item(collection_id, item, request, **kwargs)
+        return await self._write_item(request, collection_id, item, "create_item")
+
+    async def update_item(
+        self,
+        request: Request,
+        collection_id: str,
+        item_id: str,
+        item: Item,
+        **_kwargs,
+    ) -> StacItem:
+        """Replace an item and update its sources in the same transaction."""
+        return await self._write_item(request, collection_id, item, "update_item", item_id)
+
+    async def _write_item(
+        self,
+        request: Request,
+        collection_id: str,
+        item: Item,
+        operation: str,
+        item_id: str | None = None,
+    ) -> StacItem:
+        """Reuse pgSTAC validation and link generation for a single item write."""
+        item_dict = cast(StacItem, item.model_dump(mode="json"))
+        self._validate_item(request, item_dict, collection_id, item_id)
+        item_dict["collection"] = collection_id
+
+        # A failed source update rolls back the item and all preceding source updates.
+        async with request.app.state.get_connection(request, "w") as conn, conn.transaction():
+            await dbfunc(conn, operation, dict(item_dict))
+            item_dict["links"] = await ItemLinks(
+                collection_id=collection_id,
+                item_id=item_dict["id"],
+                request=request,
+            ).get_links(extra_links=item_dict.get("links"))
+            await StacManager.add_source_for_links(request, dict(item_dict), request.state.catalog_request_ids, conn)
+        return item_dict
+
+
+class CatalogExtensions(Extensions):
+    """Use the catalog transaction client while preserving the other upstream extensions."""
+
+    @property
+    def transaction(self) -> list[ApiExtension]:
+        """Replace the client of the standard transaction extension before registering its routes."""
+        extensions = super().transaction
+        for extension in extensions:
+            if isinstance(extension, TransactionExtension):
+                extension.client = CatalogTransactionsClient()
+        return extensions
+
+
 settings = Settings()
-api = instantiate_api(client=CatalogSearchClient, settings=settings)
+api = instantiate_api(client=CatalogSearchClient, extensions=CatalogExtensions(settings=settings), settings=settings)
 with_transactions = settings.enable_transactions_extensions
